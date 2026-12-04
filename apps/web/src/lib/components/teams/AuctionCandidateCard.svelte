@@ -4,6 +4,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import { POSITIONS } from '#lib/features/labels.ts';
+    import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
         formatMmr,
         formatSoloRank,
@@ -17,6 +18,7 @@
     let {
         player,
         profile,
+        now,
         price,
         controls,
         drag,
@@ -26,6 +28,7 @@
     }: {
         player: FormationPlayer;
         profile: AuctionView['openProfile'];
+        now: number;
         price: AuctionView['openPriceHistory'];
         controls: boolean;
         drag: DragState;
@@ -126,7 +129,9 @@
                 {@const rank = profile.riot.rank}
                 <dl aria-label="솔로랭크" class="grid grid-cols-2 gap-x-3 tabular-nums">
                     <div>
-                        <dt class="text-xs text-muted">현재 티어</dt>
+                        <dt class="text-xs text-muted">
+                            {isAuctionSourceStale(rank, now) ? '최근 확인 티어' : '현재 티어'}
+                        </dt>
                         <dd class="mt-0.5 text-sm font-semibold">
                             {rank.current ? formatSoloRank(rank.current) : '배치 전'}
                         </dd>
@@ -180,7 +185,7 @@
             {/if}
             {#if details}
                 <div class="back absolute inset-0 flex flex-col overflow-hidden">
-                    <AuctionTargetProfile {player} {profile} {priceSummary} />
+                    <AuctionTargetProfile {player} {profile} {now} {priceSummary} />
                 </div>
             {/if}
         </div>

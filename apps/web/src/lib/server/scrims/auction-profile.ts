@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
 import {
     LANES,
     type AuctionRiotProfile,
@@ -7,6 +7,7 @@ import {
 } from '../../features/scrims/formation.ts';
 import type { LolPosition } from '../../features/guild/types.ts';
 import type { Transaction } from '../db/types.ts';
+import { gameHistoryOrder } from '../records/game-history-order.ts';
 import { AUCTION_FRESH_MS, auctionRankSeason } from '../riot/auction-season.ts';
 import {
     gameParticipants,
@@ -20,7 +21,9 @@ import {
     riotAuctionPeaks,
     type AuctionRank,
     roflParticipantDataV1,
+    scrimBracketNodes,
     scrimParticipants,
+    scrimRounds,
     scrims,
     userChampionPreferences,
     users
@@ -183,6 +186,8 @@ export async function auctionTargetProfile(
         )
         .innerJoin(scrims, eq(scrims.id, games.scrimId))
         .innerJoin(matches, and(eq(matches.id, games.matchId), eq(matches.scrimId, scrims.id)))
+        .leftJoin(scrimBracketNodes, eq(scrimBracketNodes.matchId, games.matchId))
+        .leftJoin(scrimRounds, eq(scrimRounds.id, scrimBracketNodes.roundId))
         .leftJoin(
             roflParticipantDataV1,
             and(
@@ -201,8 +206,7 @@ export async function auctionTargetProfile(
                 isNotNull(games.winnerSide)
             )
         )
-        // 실제 시각 미확인은 마지막에 두되 최근 순서를 안다고 알리지 않는다.
-        .orderBy(sql`${games.startedAt} desc nulls last`, desc(games.id));
+        .orderBy(...gameHistoryOrder);
 
     const laneGames = Object.fromEntries(LANES.map((lane) => [lane, 0])) as Record<LolPosition, number>;
     const champions = new Map<string, TargetProfile['championRecords'][number]>();

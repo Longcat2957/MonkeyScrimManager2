@@ -7,6 +7,11 @@ import { Pool } from 'pg';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
 import { unlinkRiotAccount } from '../../../../src/lib/server/accounts/service.ts';
 import {
+    getBotManualRegistration,
+    getBotRegistration,
+    mutateBotRegistration
+} from '../../../../src/lib/server/discord/bot-service.ts';
+import {
     cancelScrim,
     closeRecruitment,
     createRegistration,
@@ -526,6 +531,66 @@ test('마지막 선발 자리에 동시에 신청하면 한 명은 선발되고 
     assert.equal(active.filter((row) => row.status === 'selected').length, 10);
     assert.equal(active.filter((row) => row.status === 'standby').length, 1);
     assert.equal(new Set(active.map((row) => row.userId)).size, 11);
+});
+
+test('선발 9명·대기 1명이고 추가 정원이 0이어도 새 멤버 한 명이 빈 선발 자리를 채운다', async (t) => {
+    const f = await createRecruitmentFixture(t, {
+        reserveCapacity: 0,
+        scheduledAt: new Date().toISOString()
+    });
+    await fill(f, 9);
+    const availableAt = new Date(Date.now() + 3_600_000).toISOString();
+    await join(f, 9, availableAt);
+    const actor = f.actors[10]!;
+    const manual = () => getBotManualRegistration(f.db, f.guildId, f.scrimId, f.manager.userId, f.access);
+    assert.equal(
+        (await getBotRegistration(f.db, f.guildId, f.scrimId, actor.userId, f.access)).canEdit,
+        true
+    );
+    assert.equal((await manual()).canAdd, true);
+    const before = (await getScrimDetail(f.db, actor, f.guildId, f.scrimId, f.access))!.counts;
+    assert.equal(before.selected, 9);
+    assert.equal(before.standby, 1);
+    assert.equal(before.activeCapacity, 11);
+    await assert.rejects(join(f, 11, availableAt), errorCode('CONFLICT'));
+
+    const joined = await mutateBotRegistration(
+        f.db,
+        f.guildId,
+        f.scrimId,
+        {
+            actorId: actor.userId,
+            interactionId: '997000000000006001',
+            action: 'create',
+            positions: ['mid']
+        },
+        f.access
+    );
+    assert.equal(joined.registration?.status, 'selected');
+    await assert.rejects(join(f, 11), errorCode('CONFLICT'));
+    const rows = await registrations(f);
+    assert.equal(rows.filter((row) => row.status === 'selected').length, 10);
+    const waiting = rows.filter((row) => row.status === 'standby');
+    assert.equal(waiting.length, 1);
+    assert.equal(waiting[0]!.userId, f.actors[9]!.userId);
+    assert.equal(waiting[0]!.availableAt?.toISOString(), availableAt);
+    assert.equal((await manual()).canAdd, false);
+    assert.equal(
+        (await getBotRegistration(f.db, f.guildId, f.scrimId, f.actors[12]!.userId, f.access)).canEdit,
+        false
+    );
+    await updateScrimSettings(
+        f.db,
+        f.manager,
+        f.guildId,
+        f.scrimId,
+        {
+            ...(await f.revision()),
+            settings: { ...f.input, title: '모집 제목 수정' }
+        },
+        f.access
+    );
+    await closeRecruitment(f.db, f.manager, f.guildId, f.scrimId, await f.revision(), f.access);
 });
 
 test('마감·재개·취소는 실제 단계와 신청 이력을 보존한다', async (t) => {

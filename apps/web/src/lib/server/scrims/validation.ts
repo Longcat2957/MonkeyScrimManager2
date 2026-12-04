@@ -3,6 +3,7 @@ import type { RegistrationStatus, ScrimSettings, ScrimStatus } from '../../featu
 import {
     editableFields,
     playCapacity,
+    registrationCapacity,
     RESERVE_CAPACITY,
     isAllowedTeamCount,
     TITLE_MAX,
@@ -144,15 +145,16 @@ export function assertEditableSettings(
 
 export function assertCapacity(
     settings: Pick<ScrimSettings, 'teamCount' | 'reserveCapacity'>,
-    registrations: readonly { status: RegistrationStatus }[]
+    registrations: readonly { status: RegistrationStatus }[],
+    previousSettings = settings
 ): void {
     const selected = registrations.filter((row) => row.status === 'selected').length;
-    const active = registrations.filter(
-        (row) => row.status === 'selected' || row.status === 'standby'
-    ).length;
+    const standby = registrations.filter((row) => row.status === 'standby').length;
+    const limit = registrationCapacity(settings);
     if (selected > playCapacity(settings.teamCount))
         throw new DomainError('CONFLICT', '선발 인원이 실출전 정원을 넘어요');
-    if (active > playCapacity(settings.teamCount) + settings.reserveCapacity)
+    if (standby > limit) throw new DomainError('CONFLICT', '대기 정원이 찼어요');
+    if (limit < registrationCapacity(previousSettings) && selected + standby > limit)
         throw new DomainError('CONFLICT', '신청 인원보다 전체 정원을 작게 바꿀 수 없어요');
 }
 

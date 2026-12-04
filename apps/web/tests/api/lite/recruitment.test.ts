@@ -124,13 +124,16 @@ test('Riot 계정이 미지정이어도 희망 포지션으로 신청할 수 있
         });
 });
 
-test('정원은 선발과 전체 활성 신청을 각각 제한하고 철회·제외 이력은 제외한다', () => {
+test('정원 축소는 현재 선발·활성 신청을 보호하고 철회·제외 이력은 제외한다', () => {
     const selected = Array.from({ length: 10 }, () => registration('selected'));
     const active = [...selected, registration('standby'), registration('standby')];
     assert.doesNotThrow(() =>
         assertCapacity(settings, [...active, registration('withdrawn'), registration('excluded')])
     );
-    assert.throws(() => assertCapacity({ ...settings, reserveCapacity: 1 }, active), domainError('CONFLICT'));
+    assert.throws(
+        () => assertCapacity({ ...settings, reserveCapacity: 1 }, active, settings),
+        domainError('CONFLICT')
+    );
     assert.throws(
         () => assertCapacity(settings, [...selected, registration('selected')]),
         domainError('CONFLICT')

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { and, eq } from 'drizzle-orm';
 import { chromium } from 'playwright';
 import * as schema from '../../src/lib/server/db/schema.ts';
+import { auctionRankSeason } from '../../src/lib/server/riot/auction-season.ts';
 import { createHttpMatchResultFixture } from '../api/support/http-match-fixtures.ts';
 import { assertAction, HTTP_IDS } from '../api/support/http.ts';
 import { appErrors, sessionContext } from './support/browser.ts';
@@ -143,7 +144,7 @@ test(
             ),
             200
         );
-        for (const action of ['start', 'draw'])
+        const act = async (action: string) =>
             assertAction(
                 await fixture.action(
                     auctionPath,
@@ -153,14 +154,35 @@ test(
                 ),
                 200
             );
-        const [lot] = await fixture.db
+        await act('start');
+        const [next] = await fixture.db
             .select()
-            .from(schema.auctionLots)
-            .where(
-                and(eq(schema.auctionLots.scrimId, auctionScrim!.id), eq(schema.auctionLots.status, 'open'))
-            );
-        const index = auctionPeople.findIndex((person) => person.id === lot!.scrimParticipantId);
+            .from(schema.auctionQueueEntries)
+            .where(eq(schema.auctionQueueEntries.scrimId, auctionScrim!.id))
+            .orderBy(schema.auctionQueueEntries.ordinal)
+            .limit(1);
+        const index = auctionPeople.findIndex((person) => person.id === next!.scrimParticipantId);
         assert.ok(index >= 0 && index < 8);
+        const accountId = fixture.accounts[index]!.id;
+        const old = new Date(Date.now() - 2 * 3_600_000);
+        await fixture.db
+            .update(schema.riotAccounts)
+            .set({ platform: 'kr' })
+            .where(eq(schema.riotAccounts.id, accountId));
+        await fixture.db.insert(schema.riotAuctionCache).values({
+            accountId,
+            rankSeason: auctionRankSeason('kr'),
+            rankFetchedAt: old,
+            currentRank: { tier: 'GOLD', rank: 'I', leaguePoints: 25 },
+            matchesFetchedAt: old,
+            matchCount: 0,
+            champions: []
+        });
+        // 호명이 실제 요청자를 연결하게 하고, 이전 값이 보이는 동안 워커만 잠시 대기시킨다.
+        await fixture.db
+            .insert(schema.riotAuctionJobs)
+            .values({ accountId, availableAt: new Date(Date.now() + 60_000) });
+        await act('draw');
         const [record] = await fixture.db
             .select({ championId: schema.roflParticipantDataV1.champion })
             .from(schema.roflParticipantDataV1)
@@ -171,22 +193,14 @@ test(
                 )
             );
         assert.ok(record?.championId);
-        const accountId = fixture.accounts[index]!.id;
-        await fixture.db.insert(schema.riotAuctionJobs).values({
-            accountId,
-            availableAt: new Date(Date.now() + 60_000)
-        });
-        await fixture.db.insert(schema.riotAuctionJobParticipants).values({
-            accountId,
-            participantId: lot!.scrimParticipantId
-        });
-
+        await page.clock.install();
         await page.goto(fixture.url + auctionPath);
         const candidate = page.getByRole('group', {
             name: '현재 매물 ' + fixture.identities[index]!.gameName,
             exact: true
         });
         assert.equal(await candidate.getByText('유상 낙찰 기록 없음').count(), 0);
+        await candidate.getByText('최근 확인 티어', { exact: true }).waitFor();
         await candidate.getByText(index < 5 ? '1승 0패' : '0승 1패', { exact: true }).waitFor();
         const bid = page.getByRole('textbox', { name: '2팀 입찰가', exact: true });
         await bid.fill('27');
@@ -202,6 +216,10 @@ test(
         const profile = page.getByRole('region', { name: '후보 전적 상세', exact: true });
         await profile.waitFor();
         await profile.getByText('유상 낙찰 기록 없음').waitFor();
+        for (const label of [/^티어 마지막 확인/, /^챔피언 집계 마지막 확인/]) {
+            const time = profile.getByText(label).locator('time');
+            assert.equal(await time.getAttribute('datetime'), old.toISOString());
+        }
         assert.equal(await footerTop(), beforeFlip);
         const playedLane = profile
             .getByRole('row')
@@ -229,15 +247,19 @@ test(
         await profile
             .getByRole('heading', { name: '최근 솔로랭크 1경기', exact: true })
             .waitFor({ timeout: 30_000 });
+        assert.equal(await profile.getByText(/마지막 확인/).count(), 0);
         assert.equal(await bid.inputValue(), '27');
         await page.getByRole('button', { name: '상세 접기' }).press('Enter');
         await profile.waitFor({ state: 'hidden' });
+        await candidate.getByText('현재 티어', { exact: true }).waitFor();
         await candidate
             .getByText(/43\s*LP/)
             .first()
             .waitFor();
         assert.equal(await bid.inputValue(), '27');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.clock.fastForward(41 * 60_000);
+        await candidate.getByText('최근 확인 티어', { exact: true }).waitFor();
         assert.deepEqual(errors, []);
     }
 );

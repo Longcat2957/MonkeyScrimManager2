@@ -40,7 +40,7 @@ export interface AuctionJob {
 
 type LockedRequesters = { userIds: string[]; accountIds: string[] };
 
-// 마감 때와 실제 작업 때 동일한 연결을 확인한다. 지정 계정이 끊겼다면 대표 계정으로 대체하지 않는다.
+// 예약과 실제 작업에 동일한 연결을 요구한다. 지정 계정이 끊겼다면 대표 계정으로 대체하지 않는다.
 function eligibleAccounts(tx: Transaction, locked?: LockedRequesters) {
     const query = tx
         .select({
@@ -111,7 +111,7 @@ function needsRefresh(cache: typeof riotAuctionCache.$inferSelect | null, season
     };
 }
 
-export async function enqueueAuctionJobs(tx: Transaction, scrimId: string) {
+export async function enqueueAuctionJobs(tx: Transaction, scrimId: string, participantId?: string) {
     const eligible = eligibleAccounts(tx);
     const rows = await tx
         .select({
@@ -122,7 +122,12 @@ export async function enqueueAuctionJobs(tx: Transaction, scrimId: string) {
         })
         .from(eligible)
         .leftJoin(riotAuctionCache, eq(riotAuctionCache.accountId, eligible.accountId))
-        .where(eq(eligible.scrimId, scrimId))
+        .where(
+            and(
+                eq(eligible.scrimId, scrimId),
+                participantId === undefined ? undefined : eq(eligible.participantId, participantId)
+            )
+        )
         .orderBy(asc(eligible.accountId));
     const now = new Date();
     const requests = rows.flatMap(({ accountId, participantId, platform, cache }) => {

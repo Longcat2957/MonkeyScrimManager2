@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { unflatten } from 'devalue';
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import type { RecordSeasonSelection } from '../../../../src/lib/features/seasons.ts';
 import type {
     AchievementBadge,
     AchievementRanking
 } from '../../../../src/lib/features/players/achievements.ts';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
+import { auctionTargetProfile } from '../../../../src/lib/server/scrims/auction-profile.ts';
+import { champion } from '../../support/domain-fixtures.ts';
+import { seedMatchFilterGame } from '../../support/http-match-filter-fixtures.ts';
 import { createHttpRecordSeasonsFixture } from '../../support/http-record-seasons-fixtures.ts';
 import { createHttpFixture, HTTP_IDS } from '../../support/http.ts';
 
@@ -110,6 +113,120 @@ test('공개 페이지와 추가 순위는 명시한 과거 시즌만 읽고 홈
     assert.equal(ranking.entries.length, 1);
     assert.equal(ranking.entries[0].rank, 2);
     assert.deepEqual(await f.db.select().from(schema.userPositionMmr), beforeScores);
+});
+
+test('개인 전적 두 페이지와 경매 8개 기록은 실제 시각·예정 시각·라운드·세트 순서로 조회한다', async (t) => {
+    const f = await createHttpRecordSeasonsFixture(t, { games: 3 });
+    const [undated, older, newer] = await f.db
+        .select()
+        .from(schema.games)
+        .orderBy(asc(schema.games.gameNumber));
+    await f.db
+        .update(schema.games)
+        .set({ startedAt: new Date('2026-10-01') })
+        .where(eq(schema.games.id, older!.id));
+    await f.db
+        .update(schema.games)
+        .set({ startedAt: new Date('2026-10-03') })
+        .where(eq(schema.games.id, newer!.id));
+
+    const [scheduled] = await f.db
+        .insert(schema.scrims)
+        .values({
+            guildId: HTTP_IDS.guild,
+            title: '예정 시각이 있는 내전',
+            teamCount: 4,
+            formationMethod: 'manual',
+            status: 'completed',
+            mmrSeasonId: f.previousSeason.id,
+            expectedStartAt: new Date('2026-10-02')
+        })
+        .returning();
+    const scrimId = scheduled!.id;
+    const [player] = await f.db
+        .insert(schema.scrimParticipants)
+        .values({
+            scrimId,
+            userId: HTTP_IDS.member,
+            displayName: '기록 선수'
+        })
+        .returning();
+    const teams = await f.db
+        .insert(schema.scrimTeams)
+        .values([1, 2, 3].map((ordinal) => ({ scrimId, ordinal, name: ordinal + '팀' })))
+        .returning();
+    const bracketGames: string[] = [];
+    for (const roundNumber of [1, 2]) {
+        const [round] = await f.db
+            .insert(schema.scrimRounds)
+            .values({
+                scrimId,
+                roundNumber,
+                label: roundNumber === 1 ? '준결승' : '결승',
+                bestOf: 5
+            })
+            .returning();
+        const [match] = await f.db
+            .insert(schema.matches)
+            .values({
+                // ID 오름차순으로는 준결승이 먼저 나오게 해 라운드 정렬을 검증한다.
+                id: `00000000-0000-4000-8000-00000000000${roundNumber}`,
+                scrimId,
+                teamAId: teams[0]!.id,
+                teamBId: teams[roundNumber]!.id,
+                bestOf: 5,
+                status: 'completed',
+                winnerTeamId: teams[0]!.id,
+                isHardFearless: false
+            })
+            .returning();
+        await f.db
+            .insert(schema.scrimBracketNodes)
+            .values({ scrimId, roundId: round!.id, matchNumber: 1, matchId: match!.id });
+        for (let gameNumber = 1; gameNumber <= 5; gameNumber++) {
+            const startedAt = roundNumber === 2 && gameNumber === 5 ? '2026-10-04' : null;
+            const game = await seedMatchFilterGame(f.db, match!, gameNumber, startedAt);
+            await f.db
+                .insert(schema.roflParticipants)
+                .values({ roflMetadataId: game.roflMetadataId, participantIndex: 0 });
+            await f.db.insert(schema.gameParticipants).values({
+                ...game,
+                scrimId,
+                scrimParticipantId: player!.id,
+                displayName: player!.displayName,
+                side: 'blue',
+                position: 'top',
+                roflParticipantIndex: 0
+            });
+            bracketGames.push(game.gameId);
+        }
+    }
+    const [finalSet, ...scheduledSets] = bracketGames.toReversed();
+    const expected = [finalSet, newer!.id, ...scheduledSets, older!.id, undated!.id];
+
+    type History = { history: { gameId: string; playedAt: string | null }[]; recent: unknown[] };
+    const query = 'season=' + f.previousSeason.id + '&position=top&page=';
+    const first = await data<History>(f, f.paths.player, query + '1');
+    const second = await data<History>(f, f.paths.player, query + '2');
+    assert.deepEqual(
+        first.history.map((game) => game.gameId),
+        expected.slice(0, 10)
+    );
+    assert.deepEqual(
+        second.history.map((game) => game.gameId),
+        expected.slice(10)
+    );
+    assert.ok(first.history.slice(2).every((game) => game.playedAt === null));
+    assert.deepEqual(first.recent, []);
+
+    const profile = await f.db.transaction((tx) =>
+        auctionTargetProfile(tx, HTTP_IDS.guild, f.previousSeason.id, player!, champion)
+    );
+    assert.deepEqual(
+        profile!.recentGames.map((game) => game.id),
+        expected.slice(0, 8)
+    );
+    assert.equal(profile!.recentChronologyKnown, false);
 });
 
 test('종료 시즌의 빈 상태에서도 선택을 유지하고 잘못된 시즌·서버 경계를 거절한다', async (t) => {

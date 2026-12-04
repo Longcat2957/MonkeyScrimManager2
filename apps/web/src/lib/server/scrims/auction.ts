@@ -15,6 +15,7 @@ import {
     scrimTeams
 } from '../db/schema.ts';
 import { DomainError } from '../errors.ts';
+import { enqueueAuctionJobs } from '../riot/auction-cache.ts';
 import { byCandidateName, orderAuctionCandidates } from './auction-order.ts';
 import { readAuctionPriceHistory } from './auction-prices.ts';
 import {
@@ -393,6 +394,7 @@ async function createLot(
             sequenceNumber: (state.lots.at(-1)?.sequenceNumber ?? 0) + 1
         })
         .returning();
+    if (status === 'open') await enqueueAuctionJobs(tx, state.auction.scrimId, participantId);
     return lot!;
 }
 

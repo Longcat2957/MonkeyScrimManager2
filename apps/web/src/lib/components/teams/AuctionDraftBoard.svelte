@@ -234,6 +234,7 @@
                                 <AuctionCandidateCard
                                     player={open}
                                     profile={auction.openProfile}
+                                    {now}
                                     price={auction.openPriceHistory}
                                     {controls}
                                     {drag}

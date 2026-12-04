@@ -10,6 +10,7 @@
     import DateField from '#lib/components/common/DateField.svelte';
     import {
         playCapacity,
+        registrationCapacity,
         RESERVE_CAPACITY,
         splitSchedule,
         TEAM_COUNT,
@@ -76,7 +77,7 @@
             .map(([, label]) => label)
     );
     const capacityLine = $derived(
-        `실출전 ${playCapacity(input.teamCount)}명 · 최대 신청 ${playCapacity(input.teamCount) + input.reserveCapacity}명`
+        `선발 ${playCapacity(input.teamCount)}명 · 전체 신청이 ${registrationCapacity(input)}명 미만이면 대기 신청도 가능해요.`
     );
     const dirty = $derived(JSON.stringify(input) !== JSON.stringify(fromSettings(initial)));
 

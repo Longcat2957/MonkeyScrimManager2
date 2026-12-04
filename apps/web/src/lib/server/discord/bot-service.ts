@@ -55,6 +55,7 @@ import {
     type ScrimAccessDependencies
 } from '../scrims/service.ts';
 import { requireUuid, validateRegistration, validateSettings } from '../scrims/validation.ts';
+import { registrationCounts } from '../scrims/queries.ts';
 import { DiscordError, isDiscordId } from './client.ts';
 import { withBotReceipt } from './bot-receipts.ts';
 import { saveGuildMembers, synchronizeGuildMembership } from './membership.ts';
@@ -183,20 +184,12 @@ async function registrationContext(
               .where(eq(scrimParticipantPreferences.scrimParticipantId, mine.participantId))
               .orderBy(asc(scrimParticipantPreferences.priority))
         : [];
-    const active = await tx
-        .select({ id: scrimParticipantRegistrations.id })
-        .from(scrimParticipantRegistrations)
-        .innerJoin(
-            scrimParticipants,
-            eq(scrimParticipants.id, scrimParticipantRegistrations.scrimParticipantId)
-        )
-        .where(
-            and(eq(scrimParticipants.scrimId, scrimId), isNull(scrimParticipantRegistrations.withdrawnAt))
-        );
+    const counts = await registrationCounts(tx, row);
     const reason =
         row.status !== 'recruit'
             ? '모집이 마감되어 신청을 변경할 수 없어요'
-            : (!mine || mine.withdrawnAt !== null) && active.length >= row.teamCount * 5 + row.reserveCapacity
+            : (!mine || mine.withdrawnAt !== null) &&
+                counts.selected + counts.standby >= counts.activeCapacity
               ? '신청 정원이 찼어요'
               : null;
     return {
@@ -756,6 +749,7 @@ async function manualRegistrationContext(
 ): Promise<BotManualRegistrationContext> {
     const [scrim] = await tx
         .select({
+            id: scrims.id,
             title: scrims.title,
             status: scrims.status,
             teamCount: scrims.teamCount,
@@ -764,20 +758,11 @@ async function manualRegistrationContext(
         .from(scrims)
         .where(and(eq(scrims.id, scrimId), eq(scrims.guildId, guildId)));
     if (!scrim) throw new DomainError('NOT_FOUND', '내전을 찾을 수 없어요');
-    const [count] = await tx
-        .select({ active: sql<number>`count(*)::int` })
-        .from(scrimParticipantRegistrations)
-        .innerJoin(
-            scrimParticipants,
-            eq(scrimParticipants.id, scrimParticipantRegistrations.scrimParticipantId)
-        )
-        .where(
-            and(eq(scrimParticipants.scrimId, scrimId), isNull(scrimParticipantRegistrations.withdrawnAt))
-        );
+    const counts = await registrationCounts(tx, scrim);
     const reason =
         scrim.status !== 'recruit'
             ? '모집이 마감되어 참가자를 추가할 수 없어요.'
-            : count!.active >= scrim.teamCount * 5 + scrim.reserveCapacity
+            : counts.selected + counts.standby >= counts.activeCapacity
               ? '신청 정원이 찼어요.'
               : null;
     return { guildId, scrimId, title: scrim.title, canAdd: reason === null, reason };

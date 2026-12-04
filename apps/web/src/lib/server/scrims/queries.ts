@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { GuildContext, NextScrim } from '../../features/guild/types.ts';
-import { playCapacity } from '../../features/scrims/settings.ts';
+import { playCapacity, registrationCapacity } from '../../features/scrims/settings.ts';
 import type {
     MyRegistration,
     RegistrationAccount,
@@ -126,7 +126,10 @@ async function listItems(tx: Transaction, rows: ScrimRow[], user: Actor | null):
             formationMethod: row.formationMethod,
             teamCount: row.teamCount,
             registered: registered.length,
-            capacity: playCapacity(row.teamCount) + row.reserveCapacity,
+            capacity: registrationCapacity(
+                row,
+                registered.filter((entry) => entry.status === 'standby').length
+            ),
             myRegistration: user
                 ? (registered.find((registration) => registration.userId === user.userId)?.status ?? null)
                 : null,
@@ -275,22 +278,22 @@ function latestRegistrations(tx: Transaction, scrimId: string) {
         .as('latest_registrations');
 }
 
-async function registrationCounts(tx: Transaction, row: ScrimRow): Promise<ScrimRegistrationCounts> {
-    const counts: ScrimRegistrationCounts = {
-        selected: 0,
-        standby: 0,
-        withdrawn: 0,
-        excluded: 0,
-        playCapacity: playCapacity(row.teamCount),
-        activeCapacity: playCapacity(row.teamCount) + row.reserveCapacity
-    };
+export async function registrationCounts(
+    tx: Transaction,
+    row: Pick<ScrimRow, 'id' | 'teamCount' | 'reserveCapacity'>
+): Promise<ScrimRegistrationCounts> {
+    const counts = { selected: 0, standby: 0, withdrawn: 0, excluded: 0 };
     const latest = latestRegistrations(tx, row.id);
     const totals = await tx
         .select({ status: latest.status, value: count() })
         .from(latest)
         .groupBy(latest.status);
     for (const total of totals) counts[total.status] = total.value;
-    return counts;
+    return {
+        ...counts,
+        playCapacity: playCapacity(row.teamCount),
+        activeCapacity: registrationCapacity(row, counts.standby)
+    };
 }
 
 export async function getScrimDetail(

@@ -5,7 +5,7 @@ import { LANES } from '../../../../src/lib/features/scrims/formation.ts';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
 import { replaceMyChampionPreferences } from '../../../../src/lib/server/accounts/champions.ts';
 import { linkRiotAccount } from '../../../../src/lib/server/accounts/service.ts';
-import { auctionRankSeason } from '../../../../src/lib/server/riot/auction-season.ts';
+import { auctionRankSeason, AUCTION_FRESH_MS } from '../../../../src/lib/server/riot/auction-season.ts';
 import { enqueueAuctionJobs } from '../../../../src/lib/server/riot/auction-cache.ts';
 import {
     parseChampionPreferenceCatalog,
@@ -14,6 +14,9 @@ import {
 import {
     drawAuctionLot,
     getAuction,
+    passAuctionLot,
+    restoreAuctionUnsold,
+    revertAuctionLot,
     saveAuctionSetup,
     startAuction
 } from '../../../../src/lib/server/scrims/auction.ts';
@@ -103,10 +106,79 @@ test('공개 경매는 현재 후보의 실제 0기록을 제공하고 후보가
     assert.deepEqual(target.state.openProfile.championRecords, []);
     assert.deepEqual(target.state.openProfile.recentGames, []);
     assert.deepEqual(target.state.openProfile.preferredChampions, []);
-    assert.equal(target.state.openProfile.riot, null);
+    assert.deepEqual(target.state.openProfile.riot, { rank: null, recent: null, pending: true });
+    assert.deepEqual(
+        (await f.db.select().from(schema.riotAuctionJobs)).map((job) => job.accountId),
+        [f.accounts[target.index]!.id]
+    );
     const before = await f.revision();
     assert.deepEqual((await f.view()).openProfile, target.state.openProfile);
     assert.deepEqual(await f.revision(), before);
+});
+
+test('재호명은 현재 후보의 만료된 자료만 예약하고 되돌리기는 재시도 대기를 보존한다', async (t) => {
+    const f = await fixture(t);
+    const now = new Date();
+    await f.db.update(schema.riotAccounts).set({ platform: 'kr' });
+    await f.db.insert(schema.riotAuctionCache).values(
+        f.accounts.map(({ id }) => ({
+            accountId: id,
+            rankSeason: auctionRankSeason('kr', now),
+            rankFetchedAt: now,
+            matchesFetchedAt: now,
+            matchCount: 0,
+            champions: []
+        }))
+    );
+    const target = await f.draw();
+    const accountId = f.accounts[target.index]!.id;
+    const jobs = () => f.db.select().from(schema.riotAuctionJobs);
+    assert.deepEqual(await jobs(), []);
+    const pass = async (lotId: string) =>
+        passAuctionLot(
+            f.db,
+            f.manager,
+            f.guildId,
+            f.currentScrimId,
+            { ...(await f.revision()), lotId },
+            f.access
+        );
+    await pass(target.state.openLotId!);
+    await f.db
+        .update(schema.riotAuctionCache)
+        .set({ matchesFetchedAt: new Date(Date.now() - AUCTION_FRESH_MS) });
+    await restoreAuctionUnsold(
+        f.db,
+        f.manager,
+        f.guildId,
+        f.currentScrimId,
+        {
+            ...(await f.revision()),
+            participantId: target.participantId
+        },
+        f.access
+    );
+    const queued = await jobs();
+    assert.equal(queued.length, 1);
+    assert.equal(queued[0]!.accountId, accountId);
+    assert.equal(queued[0]!.rankDueAt, null);
+    assert.ok(queued[0]!.matchDueAt);
+    const current = await f.view();
+    assert.ok(current.openProfile?.riot?.recent?.stale);
+    assert.ok(current.openProfile.riot.pending);
+    await pass(current.openLotId!);
+    const retryAt = new Date(now.getTime() + 60_000);
+    await f.db.update(schema.riotAuctionJobs).set({ matchDueAt: retryAt });
+    await f.db.update(schema.riotAuctionCache).set({ rankFetchedAt: new Date(0) });
+    await revertAuctionLot(f.db, f.manager, f.guildId, f.currentScrimId, await f.revision(), f.access);
+    const reopened = await jobs();
+    assert.equal(reopened.length, 1);
+    assert.ok(reopened[0]!.rankDueAt);
+    assert.deepEqual(reopened[0]!.matchDueAt, retryAt);
+    assert.deepEqual(
+        (await f.db.select().from(schema.riotAuctionJobParticipants)).map((row) => row.participantId),
+        [target.participantId]
+    );
 });
 
 test('경매 참고 전적은 희망 위치와 별개인 실출전·진영 승패·실제 null을 보존한다', async (t) => {
@@ -161,7 +233,7 @@ test('경매 참고 전적은 희망 위치와 별개인 실출전·진영 승�
     ]);
     assert.equal(profile.recentChronologyKnown, false);
     assert.deepEqual(profile.preferredChampions, []);
-    assert.equal(profile.riot, null);
+    assert.deepEqual(profile.riot, { rank: null, recent: null, pending: true });
 });
 
 test('경매는 MSM1처럼 상위 세 챔피언과 여덟 게임만 제공하고 전체 승패는 유지한다', async (t) => {
@@ -296,7 +368,7 @@ test('계정 소유자 변경은 당시 사용자의 경매 참고 기록을 바
                 eq(schema.guildRiotAccounts.riotAccountId, f.accounts[target.index]!.id)
             )
         );
-    assert.deepEqual((await f.view()).openProfile, before);
+    assert.deepEqual((await f.view()).openProfile, { ...before, riot: null });
 });
 
 test('후보의 사용자나 시즌 귀속이 미확인이면 임의의 0기록을 만들지 않는다', async (t) => {
@@ -312,6 +384,8 @@ test('후보의 사용자나 시즌 귀속이 미확인이면 임의의 0기록�
         .set({ userId: target.userId })
         .where(eq(schema.scrimParticipants.id, target.participantId));
     await f.db.update(schema.scrims).set({ mmrSeasonId: null }).where(eq(schema.scrims.id, f.currentScrimId));
+    assert.equal((await f.view()).openProfile?.summary, null);
+    await f.db.update(schema.users).set({ publicRiotIds: false }).where(eq(schema.users.id, target.userId));
     assert.equal((await f.view()).openProfile, null);
 });
 
@@ -436,11 +510,11 @@ test('Riot 전적은 내전 시즌 없이도 부분 성공·마지막 성공 시
         .set({ platform: 'kr' })
         .where(eq(schema.riotAccounts.id, accountId));
     await f.db.update(schema.scrims).set({ mmrSeasonId: null }).where(eq(schema.scrims.id, f.currentScrimId));
-    await f.db.insert(schema.riotAuctionJobs).values({ accountId });
-    assert.equal((await f.view()).openProfile, null);
     await f.db
-        .insert(schema.riotAuctionJobParticipants)
-        .values({ accountId, participantId: target.participantId });
+        .delete(schema.riotAuctionJobParticipants)
+        .where(eq(schema.riotAuctionJobParticipants.accountId, accountId));
+    assert.equal((await f.view()).openProfile, null);
+    await f.db.transaction((tx) => enqueueAuctionJobs(tx, f.currentScrimId, target.participantId));
     const read = async () =>
         (await getAuction(f.db, null, f.guildId, f.currentScrimId, undefined, champion, preferenceResolver))!
             .openProfile!;
@@ -514,8 +588,6 @@ test('현재 길드 소유권과 공개 설정을 잃으면 Riot 성공값과 �
         .update(schema.riotAccounts)
         .set({ platform: 'kr' })
         .where(eq(schema.riotAccounts.id, account.id));
-    await f.db.insert(schema.riotAuctionJobs).values({ accountId: account.id });
-    await f.db.insert(schema.riotAuctionJobParticipants).values({ accountId: account.id, participantId });
     await f.db.insert(schema.riotAuctionCache).values({
         accountId: account.id,
         rankSeason: auctionRankSeason('kr'),
@@ -589,6 +661,7 @@ test('다른 길드의 재연결로 지역이 바뀌면 공개 경매는 다음 
         champions: [],
         matchesFetchedAt: now
     });
+    await f.db.delete(schema.riotAuctionJobs).where(eq(schema.riotAuctionJobs.accountId, account.id));
     const read = async () => (await f.view()).openProfile!.riot;
     const original = await read();
     assert.ok(original?.rank && original.recent && !original.pending);

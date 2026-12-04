@@ -1,6 +1,6 @@
 import type { LolPosition } from '#lib/features/guild/types.ts';
 import type { AuctionStatus } from '#lib/features/scrims/formation.ts';
-import { playCapacity } from '#lib/features/scrims/settings.ts';
+import { playCapacity, registrationCapacity } from '#lib/features/scrims/settings.ts';
 import type {
     FormationMethod,
     MyRegistration,
@@ -331,8 +331,6 @@ function latestRegistrations(scrim: MockScrim): MockParticipant[] {
 const activeRegistrations = (scrim: MockScrim) =>
     latestRegistrations(scrim).filter((participant) => ACTIVE_REGISTRATION.includes(participant.status));
 
-const capacity = (scrim: MockScrim) => playCapacity(scrim.teamCount) + scrim.reserveCapacity;
-
 function myParticipant(scrim: MockScrim, userId: string | null) {
     if (!userId) return null;
     return activeRegistrations(scrim).find((participant) => participant.userId === userId) ?? null;
@@ -383,7 +381,7 @@ function toListItem(scrim: MockScrim): ScrimListItem {
         formationMethod: scrim.formationMethod,
         teamCount: scrim.teamCount,
         registered: activeRegistrations(scrim).length,
-        capacity: capacity(scrim),
+        capacity: counts(scrim).activeCapacity,
         myRegistration: myParticipant(scrim, mockUser.userId)?.status ?? null,
         members: members(scrim)
     };
@@ -461,7 +459,9 @@ export async function findMockNextScrim(guildId: string) {
         )[0];
     const open = active.find(
         ({ scrim, mine }) =>
-            scrim.status === 'recruit' && !mine && activeRegistrations(scrim).length < capacity(scrim)
+            scrim.status === 'recruit' &&
+            !mine &&
+            activeRegistrations(scrim).length < counts(scrim).activeCapacity
     );
     const picked = (mine ?? open)?.scrim;
     if (!picked) return null;
@@ -483,12 +483,13 @@ export function counts(scrim: MockScrim): ScrimRegistrationCounts {
     const latest = latestRegistrations(scrim);
     const count = (status: RegistrationStatus) =>
         latest.filter((participant) => participant.status === status).length;
+    const standby = count('standby');
     return {
         selected: count('selected'),
-        standby: count('standby'),
+        standby,
         withdrawn: count('withdrawn'),
         excluded: count('excluded'),
-        activeCapacity: capacity(scrim),
+        activeCapacity: registrationCapacity(scrim, standby),
         playCapacity: playCapacity(scrim.teamCount)
     };
 }
@@ -545,9 +546,15 @@ export async function updateMockScrimSettings(
     await wait();
     const scrim = find(guildId, scrimId);
     if (!scrim) return { status: 404, message: '내전을 찾을 수 없어요' };
-    if (playCapacity(settings.teamCount) < counts(scrim).selected) {
+    const current = counts(scrim);
+    if (playCapacity(settings.teamCount) < current.selected) {
         return { status: 409, message: '선발 인원보다 실출전 정원을 작게 바꿀 수 없어요' };
     }
+    if (
+        registrationCapacity(settings) < registrationCapacity(scrim) &&
+        current.selected + current.standby > registrationCapacity(settings)
+    )
+        return { status: 409, message: '신청 인원보다 전체 정원을 작게 바꿀 수 없어요' };
     Object.assign(scrim, settings);
     bumpMockRevision(scrim);
     return null;
@@ -571,7 +578,8 @@ export async function registerMock(
     if (!scrim) return { status: 404, message: '내전을 찾을 수 없어요' };
     if (scrim.status !== 'recruit') return { status: 409, message: '모집이 마감됐어요' };
     if (myParticipant(scrim, input.userId)) return { status: 409, message: '이미 신청했어요' };
-    if (activeRegistrations(scrim).length >= capacity(scrim))
+    const current = counts(scrim);
+    if (current.selected + current.standby >= current.activeCapacity)
         return { status: 409, message: '신청 정원이 찼어요' };
     if (
         input.riotAccountId &&
@@ -587,7 +595,7 @@ export async function registerMock(
         riotAccountId: input.riotAccountId,
         positions: input.positions,
         // 선발 자리가 남아 있으면 바로 선발, 찼으면 대기다.
-        status: counts(scrim).selected < playCapacity(scrim.teamCount) ? 'selected' : 'standby',
+        status: current.selected < current.playCapacity ? 'selected' : 'standby',
         registeredAt: new Date().toISOString(),
         mmr: mockMmr(0)
     });
@@ -649,6 +657,12 @@ export async function setMockParticipantStatus(
         if (after > limit)
             return { status: 409, message: `선발 인원은 ${limit}명을 넘을 수 없어요 (선택 후 ${after}명)` };
     }
+    if (
+        status === 'standby' &&
+        counts(scrim).standby + targets.filter((participant) => participant.status !== 'standby').length >
+            registrationCapacity(scrim)
+    )
+        return { status: 409, message: '대기 정원이 찼어요' };
     for (const participant of targets) participant.status = status;
     return null;
 }

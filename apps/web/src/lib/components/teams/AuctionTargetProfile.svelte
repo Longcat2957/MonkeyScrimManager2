@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
-    import { formatShortDate, POSITIONS } from '#lib/features/labels.ts';
+    import { formatSchedule, formatShortDate, POSITIONS } from '#lib/features/labels.ts';
+    import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
         formatMmr,
         LANES,
@@ -14,8 +15,10 @@
     let {
         player,
         profile,
+        now,
         priceSummary
-    }: { player: FormationPlayer; profile: TargetProfile | null; priceSummary: Snippet } = $props();
+    }: { player: FormationPlayer; profile: TargetProfile | null; now: number; priceSummary: Snippet } =
+        $props();
 
     const laneText = (key: string | null) =>
         key ? (POSITIONS.find((position) => position.key === key)?.text ?? key) : '미확인';
@@ -46,6 +49,12 @@
     </div>
 {/snippet}
 
+{#snippet lastChecked(label: string, fetchedAt: string)}
+    <p class="text-xs text-muted">
+        {label} 마지막 확인 <time datetime={fetchedAt}>{formatSchedule(fetchedAt)}</time>
+    </p>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (스크롤바 없이도 키보드로 전적을 끝까지 읽을 수 있다.) -->
 <div
     id="auction-target-profile"
@@ -55,10 +64,16 @@
     class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-surface p-2 tabular-nums [scrollbar-width:none] focus-visible:-outline-offset-2"
 >
     <p class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-ui">{@render priceSummary()}</p>
+    {#if profile?.riot?.rank && isAuctionSourceStale(profile.riot.rank, now)}
+        {@render lastChecked('티어', profile.riot.rank.fetchedAt)}
+    {/if}
     {#if profile?.riot?.recent}
         {@const recent = profile.riot.recent}
         <section class="flex flex-col gap-2">
             {@render heading(`최근 솔로랭크 ${recent.games}경기`, recent.games ? '사용 횟수순' : undefined)}
+            {#if isAuctionSourceStale(recent, now)}
+                {@render lastChecked('챔피언 집계', recent.fetchedAt)}
+            {/if}
             {#if recent.games}
                 <ol class="divide-y divide-line border-y border-line">
                     {#each recent.champions as { champion, count } (champion.id)}

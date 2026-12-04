@@ -43,6 +43,11 @@ export function playCapacity(teamCount: number) {
     return teamCount * PLAYERS_PER_TEAM;
 }
 
+// 이미 신청한 대기자가 있어도 일반 신청으로 선발 자리를 모두 채울 수 있다.
+export function registrationCapacity(settings: { teamCount: number; reserveCapacity: number }, standby = 0) {
+    return playCapacity(settings.teamCount) + Math.max(settings.reserveCapacity, standby);
+}
+
 // 저장된 예정 시각을 팝업의 날짜·시각 입력으로 나눈다.
 export function splitSchedule(iso: string | null) {
     if (!iso) return { date: '', time: '' };

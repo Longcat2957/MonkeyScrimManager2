@@ -1,5 +1,11 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
-import { playCapacity, RESERVE_CAPACITY, TEAM_COUNT, TEAM_NAMES } from '../../features/scrims/settings.ts';
+import {
+    playCapacity,
+    registrationCapacity,
+    RESERVE_CAPACITY,
+    TEAM_COUNT,
+    TEAM_NAMES
+} from '../../features/scrims/settings.ts';
 import type { LolPosition } from '../../features/guild/types.ts';
 import type { ManualRegistrationResult, ScrimSettings } from '../../features/scrims/types.ts';
 import { requireUser } from '../auth/guards.ts';
@@ -362,13 +368,13 @@ export async function createRegistrationInTransaction(
     const active = await registrations(tx, row.id);
     const current = active.find((registration) => registration.userId === user.userId);
     if (current) throw new DomainError('CONFLICT', '이미 신청했어요');
-    if (active.length >= playCapacity(row.teamCount) + row.reserveCapacity)
-        throw new DomainError('CONFLICT', '신청 정원이 찼어요');
     const hasPlaySlot =
         active.filter((entry) => entry.status === 'selected').length < playCapacity(row.teamCount);
     const availableAt = validateStandbyTime(next.availableAt);
     checkStandbySchedule(row, options.expectedScheduledAt, availableAt);
     const status = !availableAt && hasPlaySlot ? 'selected' : 'standby';
+    if (status === 'standby' && active.length >= registrationCapacity(row))
+        throw new DomainError('CONFLICT', '신청 정원이 찼어요');
     await requireUnusedAccount(tx, row.id, next.riotAccountId, participant?.id);
     const [membership] = await tx
         .select({ nickname: guildMembers.nickname })
@@ -518,6 +524,11 @@ export async function setOwnStandbyInTransaction(
     const availableAt = validateStandbyTime(input.availableAt);
     checkStandbySchedule(row, input.expectedScheduledAt, availableAt);
     if (mine.status === 'standby' && mine.availableAt?.getTime() === availableAt?.getTime()) return;
+    if (
+        mine.status === 'selected' &&
+        active.filter((entry) => entry.status === 'standby').length >= registrationCapacity(row)
+    )
+        throw new DomainError('CONFLICT', '대기 정원이 찼어요');
     await tx
         .update(scrimParticipantRegistrations)
         .set({ status: 'standby', availableAt })
@@ -695,8 +706,9 @@ export async function updateScrimSettings(
     await db.transaction(async (tx) => {
         const row = await lockScrim(tx, user, guildId, scrimId, true, expectedRevision);
         const settings = validateSettings(input.settings);
-        assertEditableSettings(row.status, settingsFromRow(row), settings);
-        assertCapacity(settings, await registrations(tx, row.id));
+        const previous = settingsFromRow(row);
+        assertEditableSettings(row.status, previous, settings);
+        assertCapacity(settings, await registrations(tx, row.id), previous);
         await tx
             .update(scrims)
             .set({

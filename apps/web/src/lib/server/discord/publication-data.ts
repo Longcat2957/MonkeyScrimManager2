@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import type { BotPublicationData } from '../../../../../../shared/bot-api.js';
+import { registrationCapacity } from '../../features/scrims/settings.ts';
 import type { Transaction } from '../db/types.ts';
 import { publicDisplayName, readPublicIdentities } from '../accounts/public-identity.ts';
 import {
@@ -58,6 +59,7 @@ export async function publicationData(tx: Transaction, scrimId: string): Promise
         .from(scrimTeams)
         .where(and(eq(scrimTeams.scrimId, scrimId), eq(scrimTeams.isActive, true)))
         .orderBy(asc(scrimTeams.ordinal));
+    const standby = people.filter((person) => person.status === 'standby').length;
     return {
         title: row.title,
         status: row.status,
@@ -66,8 +68,8 @@ export async function publicationData(tx: Transaction, scrimId: string): Promise
         formationMethod: row.formationMethod,
         hardFearless: row.isHardFearless,
         selected: people.filter((person) => person.status === 'selected').length,
-        standby: people.filter((person) => person.status === 'standby').length,
-        capacity: row.teamCount * 5 + row.reserveCapacity,
+        standby,
+        capacity: registrationCapacity(row, standby),
         participants: people
             .filter((person) => person.status === 'selected' || person.status === 'standby')
             .map((person) => ({

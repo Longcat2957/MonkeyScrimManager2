@@ -462,7 +462,7 @@ export const scrims = pgTable(
         isHardFearless: boolean('is_hard_fearless').default(false).notNull(),
         // 실출전 정원은 팀 수 × 5명이다. 추가 신청 인원은 팀 수나 실출전 정원을 늘리지 않는다.
         teamCount: integer('team_count').$type<TeamCount>().default(2).notNull(),
-        // 전체 신청 정원은 실출전 정원 + 추가 신청 정원이다. 선발과 대기 모두 이 정원에 포함한다.
+        // 신규 대기 신청의 기준은 실출전 정원 + 추가 신청 정원이다. 빈 선발 자리는 대기 수와 별도로 채운다.
         reserveCapacity: integer('reserve_capacity').default(0).notNull(),
         // 모집 때 안내한 예정 시각이며 실제 경기 시작 시각과 구분한다.
         expectedStartAt: timestamp('expected_start_at', { withTimezone: true, precision: 3 }),

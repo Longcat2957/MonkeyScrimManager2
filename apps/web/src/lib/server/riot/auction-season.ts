@@ -1,6 +1,6 @@
 import type { PlatformRouting } from './transport.ts';
 
-export const AUCTION_FRESH_MS = 40 * 60_000;
+export { AUCTION_FRESH_MS } from '../../features/scrims/auction-live.ts';
 
 // Riot 서버별 시간대: https://support.riotgames.com/en-us/league-of-legends/rewards/league-of-legends-end-of-season-2025-ranked-rewards
 const zones = {

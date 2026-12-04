@@ -27,9 +27,7 @@ const status = config.statusPort
       )
     : null;
 const handleInteraction = createInteractionHandler(api, config.webOrigin);
-let reconcileTimer: ReturnType<typeof setInterval> | null = null;
 
-attachGuildSynchronization(client, synchronizer);
 client.on(Events.InteractionCreate, (interaction) => {
     void handleInteraction(interaction);
 });
@@ -42,25 +40,13 @@ client.once(Events.ClientReady, (ready) => {
         return;
     }
     console.log('Monkeybot Discord 연결 완료');
-    const reconcile = () => {
-        void synchronizer.reconcile(
-            [...ready.guilds.cache.values()].filter((guild) => guild.available).map((guild) => guild.id)
-        );
-    };
-    reconcile();
-    reconcileTimer = setInterval(reconcile, 5 * 60_000);
+    attachGuildSynchronization(ready, synchronizer);
     worker.start();
-});
-client.on(Events.ShardResume, () => {
-    void synchronizer.reconcile(
-        [...client.guilds.cache.values()].filter((guild) => guild.available).map((guild) => guild.id)
-    );
 });
 
 let stopping: Promise<void> | null = null;
 function shutdown() {
     return (stopping ??= (async () => {
-        if (reconcileTimer) clearInterval(reconcileTimer);
         // 진행 중인 게시의 성공 보고를 마친 뒤 Gateway 연결을 닫는다.
         await Promise.allSettled([worker.stop(), synchronizer.stop()]);
         if (status) await new Promise<void>((resolve) => status.close(() => resolve()));

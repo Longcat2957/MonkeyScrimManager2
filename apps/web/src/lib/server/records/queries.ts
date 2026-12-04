@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { LolPosition } from '../../features/guild/types.ts';
 import type { ChampionRef, PlayerGame } from '../../features/players/types.ts';
 import type { Actor } from '../auth/types.ts';
@@ -22,7 +22,9 @@ import {
     riotAccounts,
     roflGameDataV1,
     roflParticipantDataV1,
+    scrimBracketNodes,
     scrimParticipants,
+    scrimRounds,
     scrims,
     userPositionMmr,
     users
@@ -35,6 +37,7 @@ import { readGuild } from '../scrims/queries.ts';
 import type { ScrimAccessDependencies } from '../scrims/service.ts';
 import { selectRecordSeason } from './seasons.ts';
 import { readSeasonTitles } from './season-titles.ts';
+import { gameHistoryOrder } from './game-history-order.ts';
 
 type ChampionResolver = (id: string) => ChampionRef;
 export type GuildPlayerRecords = {
@@ -65,6 +68,8 @@ async function recordsInTransaction(
         .from(games)
         .innerJoin(scrims, eq(scrims.id, games.scrimId))
         .innerJoin(matches, eq(matches.id, games.matchId))
+        .leftJoin(scrimBracketNodes, eq(scrimBracketNodes.matchId, games.matchId))
+        .leftJoin(scrimRounds, eq(scrimRounds.id, scrimBracketNodes.roundId))
         .leftJoin(roflGameDataV1, eq(roflGameDataV1.roflMetadataId, games.roflMetadataId))
         // MSM1처럼 선택한 시즌의 유효 경기만 집계한다. 중도 종료까지 정상 기록된 Game은 유지한다.
         .where(
@@ -76,12 +81,7 @@ async function recordsInTransaction(
                 eq(games.status, 'completed')
             )
         )
-        .orderBy(
-            sql`${games.startedAt} desc nulls last`,
-            asc(games.matchId),
-            desc(games.gameNumber),
-            asc(games.id)
-        );
+        .orderBy(...gameHistoryOrder);
     const participants = completed.length
         ? await tx
               .select({

@@ -33,16 +33,20 @@ export async function seedMatchFilterGame(
             { teamId: 200, win: false }
         ]
     });
-    await db.insert(schema.games).values({
-        scrimId: match.scrimId,
-        matchId: match.id,
-        gameNumber,
-        blueTeamSlot: 'a',
-        status: 'completed',
-        winnerSide: 'blue',
-        roflMetadataId: metadata!.id,
-        startedAt: startedAt ? new Date(startedAt) : null
-    });
+    const [game] = await db
+        .insert(schema.games)
+        .values({
+            scrimId: match.scrimId,
+            matchId: match.id,
+            gameNumber,
+            blueTeamSlot: 'a',
+            status: 'completed',
+            winnerSide: 'blue',
+            roflMetadataId: metadata!.id,
+            startedAt: startedAt ? new Date(startedAt) : null
+        })
+        .returning({ id: schema.games.id });
+    return { gameId: game!.id, roflMetadataId: metadata!.id };
 }
 
 /** 실제 ROFL 결과와, 시간·페이지 경계를 명시한 별도 조회 fixture를 구분한다. */
