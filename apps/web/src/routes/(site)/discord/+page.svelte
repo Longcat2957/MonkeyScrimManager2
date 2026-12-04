@@ -4,6 +4,7 @@
     import DocLayout from '#lib/components/docs/DocLayout.svelte';
     import DocSection from '#lib/components/docs/DocSection.svelte';
     import { docHeadings } from '#lib/components/docs/toc.ts';
+    import SitePageHead from '#lib/components/layout/SitePageHead.svelte';
 
     const titles = {
         prepare: '설치 전에 확인하기',
@@ -15,13 +16,11 @@
     const sections = docHeadings(titles);
 </script>
 
-<svelte:head>
-    <title>봇 설치 안내 | {SERVICE_NAME}</title>
-    <meta
-        name="description"
-        content={`Discord 서버에 ${SERVICE_NAME}을 추가하고 내전 운영을 준비하는 방법이에요.`}
-    />
-</svelte:head>
+<SitePageHead
+    path="/discord"
+    title={`디스코드 내전 봇 설치 안내 | ${SERVICE_NAME}`}
+    description={`디스코드 서버에 ${SERVICE_NAME}을 추가하는 데 필요한 권한과 /초기설정 사용법, 모집 채널 연결, 첫 내전 모집 방법을 확인하세요.`}
+/>
 
 <DocLayout
     title="봇 설치 안내"

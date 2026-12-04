@@ -4,6 +4,7 @@
     import DocLayout from '#lib/components/docs/DocLayout.svelte';
     import DocSection from '#lib/components/docs/DocSection.svelte';
     import { docHeadings } from '#lib/components/docs/toc.ts';
+    import SitePageHead from '#lib/components/layout/SitePageHead.svelte';
 
     // 모든 장을 한 문서로 이어 읽는다. 장 링크(#id)는 공유·뒤로 가기·인쇄를 브라우저 기본 동작에 맡긴다.
     const titles = {
@@ -44,9 +45,11 @@
     ];
 </script>
 
-<svelte:head>
-    <title>이용 안내 | {SERVICE_NAME}</title>
-</svelte:head>
+<SitePageHead
+    path="/docs"
+    title={`롤 내전 이용 안내 | ${SERVICE_NAME}`}
+    description="내전 참가 신청부터 수동 팀 편성, 팀장 경매, 대진 진행, ROFL 리플레이 업로드까지 참가자와 운영자가 따라 할 수 있는 이용 안내입니다."
+/>
 
 <DocLayout title="이용 안내" {sections}>
     <DocSection id="recruit" title={titles.recruit}>
