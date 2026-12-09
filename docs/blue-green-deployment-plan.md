@@ -48,4 +48,6 @@ blue-green은 `web-blue`·`web-green` 두 서비스를 두고 Caddy가 명시적
 
 `26927bc` 배포에서 같은 이미지인데도 `web-green`으로 전환됐다. 운영 compose 파일에서 Compose 5.1.1의 `config --hash`가 컨테이너 생성 라벨과 다른 값을 내 같은 릴리스 판단이 항상 실패했다(5.8.1은 일치). 같은 릴리스 판단을 `up --no-deps --dry-run`의 재생성 여부로 바꾸고, 검증의 테스트 웹에도 운영처럼 raw env 파일과 의존성을 두어 이전 코드가 5.1.1에서 실패하는 것을 확인했다. env 파일만 바뀐 경우의 교체도 검증한다.
 
+`6a4e1de` 재검토에서 세 건을 더 고쳤다. 진행 출력이 꺼진 환경(`COMPOSE_PROGRESS=quiet`)에서는 dry-run 출력이 비어 이미지 변경도 건너뛰었다. 건너뛰기는 healthy, 실행 중 이미지 ID와 목표 이미지 ID 일치, `--progress plain` dry-run의 `Running` 확인과 `Recreate` 부재를 모두 요구한다. 같은 이미지 복구가 대기 색상 자리의 롤백 대상을 덮어쓰던 문제는 롤백 대상을 `MSM2_WEB_ROLLBACK_IMAGE`로 분리해 이미지가 바뀐 전환에서만 갱신한다. 커밋 전에 자산 사본을 교체해 실패 시 직전 자산이 사라지던 문제는 후보를 `next`에 준비하고 커밋 후 `current`·`previous`를 교체하도록 고쳤다.
+
 각 지적은 [선택 배포 검증](../scripts/verify_selective_deployment.sh)의 케이스로 재현하고 수정 후 통과를 확인했다. 해시 자산 케이스는 수정 전 코드에서 실패했다.

@@ -163,15 +163,15 @@ VPS에서는 빌드·패키지 설치를 하지 않는다. 서비스 비밀 파�
 
 웹은 `web-blue`·`web-green` 두 Compose 서비스로 교대 배포한다. 활성 색상의 유일한 기준은 `.env`의 `MSM2_WEB_ACTIVE`이며 [web-switch.sh](../deploy/web-switch.sh)만 바꾼다. Caddy는 요청마다 `caddy/web-active`에 적힌 호스트로 전달하므로 전환에 reload가 필요 없다. 이 파일과 `COMPOSE_PROFILES`는 `.env`에서 파생하고 저장소에 넣지 않는다. 각 색상은 같은 이름의 profile을 가지므로 `docker compose up -d`는 활성 색상만 다룬다. 봇과 Prometheus가 쓰는 `web:3000`은 Caddy의 `edge` 네트워크 별칭과 호스트에 게시하지 않는 내부 사이트이며, 같은 파일로 활성 색상에 전달한다.
 
-1. 활성 색상이 같은 이미지·설정으로 healthy하면 건너뛰고, 이전 전환에서 남은 비활성 색상이 실행 중이면 정지한다. unhealthy·정지 상태는 같은 릴리스라도 새 색상으로 교체한다.
+1. 활성 색상이 healthy하고 실행 중인 이미지가 목표와 같으며 Compose가 재생성할 설정 변경도 없으면 건너뛰고, 이전 전환에서 남은 비활성 색상이 실행 중이면 정지한다. unhealthy·정지 상태나 env 파일 변경은 같은 이미지라도 새 색상으로 교체한다.
 2. 대기 색상을 새 이미지로 다시 만들고 healthy를 기다린 뒤 Caddy 컨테이너에서 새 색상의 `/docs`를 확인한다. 이 단계까지 사용자 요청은 기존 색상만 받는다.
-3. 두 색상의 `/_app/immutable` 해시 자산을 `caddy/web-assets/<색상>`에 복사하고, `caddy/web-active`를 원자적으로 교체해 새 요청을 새 색상으로 보낸 뒤 내부 사이트 응답을 확인한다.
-4. `.env`에 새 색상의 이미지, `MSM2_WEB_ACTIVE`, `COMPOSE_PROFILES`를 한 번에 기록한다. 이 기록이 전환의 커밋 지점이다.
-5. 구 색상을 정지한다. 새 요청이 없는 상태에서 SIGTERM을 받아 진행 중 요청을 최대 60초 마친다. 컨테이너와 `.env`의 이미지 값은 롤백 대상으로 남는다.
+3. 활성 웹의 `/_app/immutable` 해시 자산을 `caddy/web-assets/current`에, 새 색상의 자산을 `next`에 준비하고, `caddy/web-active`를 원자적으로 교체해 새 요청을 새 색상으로 보낸 뒤 내부 사이트 응답을 확인한다.
+4. `.env`에 새 색상의 이미지, `MSM2_WEB_ACTIVE`, `COMPOSE_PROFILES`를 한 번에 기록한다. 이미지가 바뀐 전환이면 기존 이미지를 `MSM2_WEB_ROLLBACK_IMAGE`로 함께 기록한다. 이 기록이 전환의 커밋 지점이며, 이후 자산 사본을 `current`→`previous`, `next`→`current`로 교체한다. 같은 이미지 복구는 롤백 대상과 `previous`를 보존한다.
+5. 구 색상을 정지한다. 새 요청이 없는 상태에서 SIGTERM을 받아 진행 중 요청을 최대 60초 마친다.
 
-Caddy는 `/_app/immutable` 요청을 두 색상의 자산 사본에서 먼저 찾고, 없으면 활성 웹으로 넘긴다. 사본은 현재·직전 릴리스이므로 전환 직전에 이전 HTML을 받은 브라우저도 이전 JS를 받아 동작한다. 응답 헤더와 압축본은 adapter-node와 같다.
+Caddy는 `/_app/immutable` 요청을 `current`·`previous` 사본에서 먼저 찾고, 없으면 활성 웹으로 넘긴다. 사본은 현재·직전 릴리스이므로 전환 직전에 이전 HTML을 받은 브라우저도 이전 JS를 받아 동작한다. 응답 헤더와 압축본은 adapter-node와 같다.
 
-4단계 전에 실패하면 Caddy 대상을 기존 색상으로 되돌리고 대기 색상을 정지한 뒤 배포를 실패로 끝낸다. 전환 중 중단되어도 다음 배포가 `.env` 기준으로 대상을 다시 만든다. 웹만 직전 버전으로 되돌릴 때는 배포 경로에서 `flock -n .deploy.lock bash web-switch.sh --rollback`을 실행한다. 같은 무중단 절차로 대기 색상에 기록된 직전 이미지를 띄운다.
+4단계 전에 실패하면 Caddy 대상을 기존 색상으로 되돌리고 후보 자산과 대기 색상을 버린 뒤 배포를 실패로 끝낸다. 롤백 대상과 직전 자산은 그대로다. 전환 중 중단되어도 다음 배포가 `.env` 기준으로 대상을 다시 만든다. 웹만 직전 버전으로 되돌릴 때는 배포 경로에서 `flock -n .deploy.lock bash web-switch.sh --rollback`을 실행한다. 같은 무중단 절차로 `MSM2_WEB_ROLLBACK_IMAGE`의 직전 이미지를 띄운다.
 
 - **migration 호환:** migration은 기존 색상이 실행 중일 때 적용되고 직전 웹이 롤백 대상이다. 컬럼·테이블 삭제, 이름 변경, 기존 값을 거부하는 제약 추가는 두 릴리스에 나눈다. 먼저 새 구조를 추가해 양쪽 버전이 동작하게 하고 다음 릴리스에서 이전 구조를 삭제한다.
 - **웹↔봇 계약:** 웹이 봇보다 먼저 교체되므로 내부 API는 한 릴리스 동안 이전 봇의 요청 형식을 받는다.

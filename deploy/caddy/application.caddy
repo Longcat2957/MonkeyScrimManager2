@@ -1,10 +1,10 @@
-# 해시 자산은 web-switch.sh가 색상별로 복사한 현재·직전 릴리스 사본에서 제공한다.
+# 해시 자산은 web-switch.sh가 복사한 현재(current)·직전(previous) 릴리스 사본에서 제공한다.
 # 전환 직전에 받은 HTML이 이전 JS를 요청해도 찾을 수 있으며, 사본에 없으면 활성 웹으로 넘긴다.
 @release_asset {
     path /_app/immutable/*
     file {
         root /etc/caddy/web-assets
-        try_files /blue{path} /green{path}
+        try_files /current{path} /previous{path}
     }
 }
 handle @release_asset {

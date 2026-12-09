@@ -144,7 +144,7 @@ env_value() {
     sed -n "s/^$1=//p" .env | tail -n 1
 }
 web_state() {
-    grep -E '^(MSM2_WEB_ACTIVE|COMPOSE_PROFILES|MSM2_WEB_BLUE_IMAGE|MSM2_WEB_GREEN_IMAGE)=' .env | sort
+    grep -E '^(MSM2_WEB_ACTIVE|COMPOSE_PROFILES|MSM2_WEB_BLUE_IMAGE|MSM2_WEB_GREEN_IMAGE|MSM2_WEB_ROLLBACK_IMAGE)=' .env | sort
 }
 snapshot() {
     local id
@@ -247,11 +247,12 @@ bot=$(snapshot bot)
 #    전환 직전에 받은 HTML이 요청하는 직전 릴리스의 해시 자산도 계속 제공한다.
 docker compose exec -T caddy wget -q -O - -T 30 http://127.0.0.1:3000/slow > slow.log &
 slow_pid=$!
+#    진행 출력이 꺼진 환경(COMPOSE_PROGRESS=quiet)에서도 이미지 변경을 건너뛰지 않는다.
 WEB_IMAGE=$(image v3)
-apply v2 v3
+COMPOSE_PROGRESS=quiet apply v2 v3
 wait "$slow_pid"
 [[ "$(cat slow.log)" == v2 ]]
-[[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(env_value MSM2_WEB_BLUE_IMAGE)" == "$(image v2)" ]]
+[[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v2)" ]]
 [[ "$(snapshot web-blue)" == *' false' && "$(snapshot bot)" == "$bot" ]]
 [[ "$(asset v2)" == v2 && "$(asset v3)" == v3 ]]
 headers=$(docker compose exec -T caddy wget -S -q -O /dev/null http://127.0.0.1:3000/_app/immutable/v2.js 2>&1)
@@ -266,14 +267,25 @@ if apply v3 v3; then exit 1; fi
 [[ "$(snapshot web-blue)" == *' false' ]]
 [[ "$(cat caddy/web-active)" == web-green ]]
 
-# 6. 롤백: 대기 색상에 기록된 직전 이미지로 무중단 전환. 롤백 직전 릴리스의 자산도 남는다.
+# 6. 롤백: 직전 이미지로 무중단 전환. 롤백 직전 릴리스의 자산도 남고 롤백 대상은 그 릴리스가 된다.
 start_load
 bash "$root/deploy/web-switch.sh" --rollback
 stop_load v3 v2
 [[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(snapshot web-green)" == *' false' ]]
-[[ "$(asset v3)" == v3 && "$(asset v2)" == v2 ]]
+[[ "$(asset v3)" == v3 && "$(asset v2)" == v2 && "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v3)" ]]
 WEB_IMAGE=$(image v2)
 blue=$(snapshot web-blue)
+
+# 6-1. 후보 자산 준비 후 커밋(.env 기록) 실패: 트래픽·롤백 대상·직전 자산을 유지하고 후보 자산을 노출하지 않는다.
+state_before=$(web_state)
+mkdir .env.next
+WEB_IMAGE=$(image v1)
+if apply; then exit 1; fi
+rmdir .env.next
+[[ "$(web_state)" == "$state_before" && "$(respond)" == v2 && "$(snapshot web-blue)" == "$blue" ]]
+[[ "$(asset v3)" == v3 && "$(asset v2)" == v2 ]]
+if asset v1 > /dev/null 2>&1; then exit 1; fi
+WEB_IMAGE=$(image v2)
 
 # 7. 커밋 후 구 색상 정지 전에 중단된 상태: 같은 릴리스 재배포가 남은 비활성 색상을 정지한다.
 docker compose --profile web-green start web-green > /dev/null 2>&1
@@ -293,6 +305,8 @@ until [[ "$(web_health blue)" == unhealthy ]]; do sleep 0.5; done
 apply v2 v2
 [[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(web_health green)" == healthy ]]
 [[ "$(snapshot web-blue)" == *' false' ]]
+#    같은 이미지 복구는 롤백 대상과 직전 자산을 보존한다.
+[[ "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v3)" && "$(asset v3)" == v3 ]]
 green=$(snapshot web-green)
 
 # 10. migration 실패: 웹·봇 유지.
@@ -322,7 +336,8 @@ if asset v3 > /dev/null 2>&1; then exit 1; fi
 printf 'TEST_SETTING=1\n' > web.env
 apply v1 v1
 [[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(snapshot web-blue)" == *' false' ]]
+[[ "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v2)" && "$(asset v2)" == v2 ]]
 green=$(snapshot web-green)
 apply
 [[ "$(snapshot web-green)" == "$green" ]]
-printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·잔여 색상 정리·중단 복구·unhealthy 교체·env 변경 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
+printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·커밋 실패 시 자산 유지·잔여 색상 정리·중단 복구·unhealthy 교체·env 변경 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
