@@ -3,7 +3,7 @@
 @custom-variant dark (&:where([data-mode='dark'], [data-mode='dark'] *));
 
 /* 소환사의 협곡 전술 상황판: 전장 슬레이트 · 넥서스 시안 · 포지션 금장.
- * 기준 목업은 apps/web/.impeccable/mocks/decision/rift-tactical.html이다.
+ * 기준 목업은 docs/web/rift-tactical.html이다.
  */
 @theme {
     --font-sans:

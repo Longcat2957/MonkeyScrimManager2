@@ -16,18 +16,7 @@
         "samples",
         "pnpm-lock.yaml",
         "apps/web/drizzle",
-        ".agents/skills/impeccable",
-        ".codex/hooks.json",
-        ".github/hooks/impeccable.json",
-        ".github/skills/impeccable",
-        "**/.impeccable/config.local.json",
-        "**/.impeccable/hook.cache.json",
-        "**/.impeccable/live/",
-        "**/.impeccable/critique/",
-        "**/.impeccable/mocks/",
-        "**/.impeccable/review/",
-        "**/.impeccable/questions/",
-        "**/.impeccable/tmp/",
+        "docs/web/rift-tactical.html",
         "*.md"
     ]
 }

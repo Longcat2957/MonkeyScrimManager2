@@ -1,8 +1,21 @@
 name: CI
 
-on:
+'on':
     push:
         branches: [dev]
+        paths-ignore:
+            - 'docs/**'
+            - '*.md'
+            - 'apps/*/*.md'
+            - '.gitignore'
+            - 'artifacts/**'
+            - '.agents/**'
+            - '.aws/**'
+            - '.codex/**'
+            - '.impeccable/**'
+            - '.vscode/**'
+            - 'apps/*/.impeccable/**'
+            - 'apps/*/.vscode/**'
 
 permissions:
     contents: read
@@ -15,11 +28,19 @@ jobs:
     verify:
         runs-on: ubuntu-24.04
         timeout-minutes: 15
+        outputs:
+            release_tag: ${{ steps.release.outputs.tag }}
         steps:
             - name: 저장소 읽기
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+            - name: CI 입력 확인
+              id: release
+              run: |
+                  bash scripts/verify_ci_input_tag.sh
+                  tag=$(ruby deploy/ci-input-tag.rb)
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
             - name: pnpm 준비
               uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
               with:
@@ -104,6 +125,8 @@ jobs:
               env:
                   SERVICE: ${{ matrix.service }}
                   IMAGE_REF: ${{ steps.image.outputs.ref }}
+                  RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
               run: |
+                  prefix="ghcr.io/${GITHUB_REPOSITORY,,}:$SERVICE"
                   docker buildx imagetools create --prefer-index=false \
-                      --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$SERVICE-$GITHUB_SHA" "$IMAGE_REF"
+                      --tag "$prefix-$GITHUB_SHA" --tag "$prefix-$RELEASE_TAG" "$IMAGE_REF"

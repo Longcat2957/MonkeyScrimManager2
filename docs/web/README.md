@@ -1,6 +1,6 @@
 # 웹 프론트엔드 문서
 
-이 폴더는 Monkeybot 웹의 화면별 조작·권한·표시 정책을 설명한다. 화면 구현은 [`apps/web/src/routes`](../../apps/web/src/routes/), 시각 기준은 [Rift 원본 목업](../../apps/web/.impeccable/mocks/decision/rift-tactical.html)이다.
+이 폴더는 Monkeybot 웹의 화면별 조작·권한·표시 정책을 설명한다. 화면 구현은 [`apps/web/src/routes`](../../apps/web/src/routes/), 시각 기준은 [Rift 원본 목업](rift-tactical.html)이다.
 
 ## 읽는 순서
 

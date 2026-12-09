@@ -1,6 +1,6 @@
 # 디자인 시스템: 소환사의 협곡 전술 상황판
 
-색·서체·밀도의 기준은 [Rift 원본 목업](../../apps/web/.impeccable/mocks/decision/rift-tactical.html)과 [DESIGN.md](../../apps/web/DESIGN.md)다. 구현에는 Svelte, 네이티브 HTML, Tailwind와 [공용 CSS](../../apps/web/src/routes/layout.css)를 사용한다.
+색·서체·밀도의 기준은 [Rift 원본 목업](rift-tactical.html)과 [DESIGN.md](../../apps/web/DESIGN.md)다. 구현에는 Svelte, 네이티브 HTML, Tailwind와 [공용 CSS](../../apps/web/src/routes/layout.css)를 사용한다.
 
 ## 색과 표면
 

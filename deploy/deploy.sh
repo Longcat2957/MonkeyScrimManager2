@@ -5,8 +5,8 @@ umask 077
 deploy_dir=${1:?배포 경로가 필요합니다}
 repository=${2:?GHCR 저장소가 필요합니다}
 registry_user=${3:?GHCR 사용자가 필요합니다}
-revision=${4:?배포할 커밋 SHA가 필요합니다}
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+release_tag=${4:?검증된 릴리스 태그가 필요합니다}
+[[ "$release_tag" =~ ^(verified-[0-9a-f]{64}|[0-9a-f]{40})$ ]]
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd -- "$deploy_dir"
 test -f .env
@@ -37,7 +37,7 @@ docker login ghcr.io --username "$registry_user" --password-stdin
 resolve_image() {
     local service=$1 tag=$2 digest pinned label
     [[ "$tag" =~ ^${service}-[0-9a-f]{64}$ ]] || return 1
-    digest=$(docker pull "$repository:$service-$revision" | awk '$1 == "Digest:" { print $2 }') || return 1
+    digest=$(docker pull "$repository:$service-$release_tag" | awk '$1 == "Digest:" { print $2 }') || return 1
     [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
     pinned="$repository@$digest"
     label=$(docker image inspect --format '{{index .Config.Labels "io.monkeybot.build-input"}}' "$pinned") || return 1

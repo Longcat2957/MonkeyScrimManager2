@@ -1,8 +1,26 @@
 name: CD
 
-on:
+'on':
     push:
         branches: [main]
+        paths-ignore:
+            - 'docs/**'
+            - '*.md'
+            - 'apps/*/*.md'
+            - '.gitignore'
+            - 'artifacts/**'
+            - '.agents/**'
+            - '.aws/**'
+            - '.codex/**'
+            - '.impeccable/**'
+            - '.vscode/**'
+            - 'apps/*/.impeccable/**'
+            - 'apps/*/.vscode/**'
+            - 'apps/*/tests/**'
+            - '.editorconfig'
+            - '.oxfmtrc.json'
+            - 'scripts/**'
+            - '.github/workflows/ci.yml'
 
 permissions:
     contents: read
@@ -23,8 +41,17 @@ jobs:
               with:
                   persist-credentials: false
             - name: 서비스별 빌드 입력 확인
+              env:
+                  GH_TOKEN: ${{ github.token }}
               run: |
                   set -euo pipefail
+                  base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...dev" --jq '.merge_base_commit.sha')
+                  if [[ "$base" != "$GITHUB_SHA" ]]; then
+                      echo '배포 중단: main 커밋이 dev 이력에 없습니다.' >&2
+                      exit 1
+                  fi
+                  tag=$(ruby deploy/ci-input-tag.rb)
+                  echo "MSM2_RELEASE_TAG=$tag" >> "$GITHUB_ENV"
                   for service in web bot migrate; do
                       tag=$(bash deploy/image-tag.sh "$service")
                       echo "MSM2_${service^^}_TAG=$tag" >> "$GITHUB_ENV"
@@ -62,4 +89,4 @@ jobs:
                   ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" "tar -xzf '$staging/deploy.tar.gz' -C '$staging'"
                   repository="ghcr.io/${GITHUB_REPOSITORY,,}"
                   printf '%s' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" \
-                      "bash '$staging/deploy.sh' '$VPS_DEPLOY_PATH' '$repository' '$GITHUB_ACTOR' '$GITHUB_SHA' '$MSM2_WEB_TAG' '$MSM2_BOT_TAG' '$MSM2_MIGRATE_TAG'"
+                      "bash '$staging/deploy.sh' '$VPS_DEPLOY_PATH' '$repository' '$GITHUB_ACTOR' '$MSM2_RELEASE_TAG' '$MSM2_WEB_TAG' '$MSM2_BOT_TAG' '$MSM2_MIGRATE_TAG'"

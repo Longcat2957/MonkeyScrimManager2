@@ -113,6 +113,8 @@ Prometheus와 Grafana 이미지는 digest로 고정한다. `docker compose up`�
 
 [ci.yml](../.github/workflows/ci.yml)은 **dev push**에서 Ubuntu 24.04·Node 24·pnpm 10.20.0으로 검사하고 GHCR에 이미지를 발행한다. main은 아래 CD의 배포 트리거다. CI에는 저장소 읽기와 GHCR 발행에 필요한 `packages: write`만 부여한다. 운영 서버 접속·명령 등록·실제 봇 기동은 하지 않는다.
 
+CI와 CD는 push 전체에서 변경된 경로로 실행 여부를 결정한다. `docs/`, 루트·앱 최상위 Markdown, `.gitignore`, 지정된 로컬 도구 폴더와 `artifacts/`만 정리하면 둘 다 건너뛴다. 앱 테스트, 루트 `scripts/`, 포맷 설정, CI 워크플로만 변경하면 dev CI만 실행한다. 앱 코드·의존성·배포 설정이 함께 바뀌면 두 브랜치에서 각각 실행한다. [GitHub Actions 경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
+
 잠금 파일로 의존성을 한 번 설치한 뒤 같은 러너에서 `pnpm check`와 `pnpm test`를 병렬 실행한다. `check`는 포맷·브랜딩·웹/봇 타입을, `test`는 DB 없이 실행하는 기본 웹·봇 단위 테스트를 검사한다. 두 명령이 모두 성공하면 웹·봇·마이그레이션 이미지를 병렬로 확인·발행한다. 병렬화 효과는 별도 실행 없이 변경 전후 정상 dev push 각 5회의 검사 시작부터 이미지 발행 완료까지 걸린 시간의 중앙값으로 비교한다.
 
 CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP 통합·브라우저·환경 분리·이미지 기동 검사를 넣지 않는다. 필요한 통합 검사는 개발자가 기존 `pnpm test:hard`, `pnpm test:browser`, 아래 격리 배포 도구로 별도 실행한다. 운영 DB 접속 정보·Discord/Riot 자격 증명·배포 키도 CI에 전달하지 않는다. 원격 Actions 통과 여부는 해당 push의 실제 실행 결과로 확인한다.
@@ -130,15 +132,16 @@ CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP
 | 웹 패키지 설정 | web, migrate |
 | 공유 봇 API 계약 | web, bot |
 | 공통 Dockerfile·workspace 설정·루트 패키지·잠금 파일 | web, bot, migrate |
-| 문서·테스트만 변경 | 기존 이미지 재사용 |
+| CI 제외 경로만 변경 | 빌드·발행 생략 |
+| 앱 테스트만 변경 | CI에서 기존 이미지 재사용 |
 
-GHCR 태그는 `<서비스>-<빌드 입력 SHA256>`이다. 기존 태그가 있으면 그대로 재사용한다. CI는 이 이미지의 같은 manifest에 `<서비스>-<커밋 SHA>` 태그도 연결한다. CD는 main의 정확한 SHA 태그를 받아 체크아웃한 소스로 계산한 입력 라벨을 대조한 뒤 `MSM2_WEB_IMAGE`, `MSM2_BOT_IMAGE`, `MSM2_MIGRATE_IMAGE`에 각각 digest를 기록한다. 이미지의 OCI revision은 해당 이미지를 처음 빌드한 커밋이다. 운영 중인 digest와 롤백에 필요한 이미지는 GHCR에 보관한다.
+GHCR 빌드 태그는 `<서비스>-<빌드 입력 SHA256>`이다. 기존 태그가 있으면 재사용한다. CI는 검사 통과 후 같은 manifest에 커밋 SHA 태그와 `<서비스>-verified-<CI 입력 SHA256>` 태그를 붙인다. [CI 입력 태그](../deploy/ci-input-tag.rb)는 CI 경로 필터를 적용한 뒤 Git 파일 경로·모드·객체 ID로 계산한다. CD는 dev 이력에 속한 main 커밋에서 같은 검증 태그를 계산해 이미지를 받고, 서비스별 빌드 입력 라벨까지 대조한 후 `MSM2_WEB_IMAGE`, `MSM2_BOT_IMAGE`, `MSM2_MIGRATE_IMAGE`에 각각 digest를 기록한다. 이미지의 OCI revision은 해당 이미지를 처음 빌드한 커밋이다. 운영 중인 digest와 롤백에 필요한 이미지는 GHCR에 보관한다.
 
 로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다.
 
 ## main 배포
 
-[cd.yml](../.github/workflows/cd.yml)은 **main push**에서 `production` Environment의 SSH 설정으로 VPS에 배포한다. dev CI가 성공한 커밋으로 main을 fast-forward한다. 별도 merge·squash 커밋은 대응하는 CI 발행 태그가 없어 배포되지 않는다. CD는 재빌드하거나 CI 검사를 반복하지 않으며 진행 중인 배포를 취소하지 않는다.
+[cd.yml](../.github/workflows/cd.yml)은 배포 대상 변경을 포함한 **main push**에서 `production` Environment의 SSH 설정으로 VPS에 배포한다. dev CI 성공 후 main을 fast-forward한다. 코드 변경 뒤에 문서 커밋이 여러 개 쌓여도 한 번에 반영할 수 있다. CD는 재빌드하거나 CI 검사를 반복하지 않으며 진행 중인 배포를 취소하지 않는다.
 
 `monkeybot.lol`의 A 레코드는 VPS `141.164.46.191`을 가리키고 Cloudflare 프록시는 **DNS only**로 둔다. 권한 DNS는 Cloudflare에 유지하고 HTTP 프록시 경유만 해제한다. AAAA는 VPS에서 실제로 서비스하는 공개 IPv6가 있을 때만 유지한다. Caddy에 도메인과 외부 80·443 접근을 제공하면 공인 인증서를 자동 발급·갱신한다. DNS only에서는 Cloudflare SSL/TLS 모드가 브라우저와 VPS 사이의 TLS를 처리하지 않으며 Cloudflare Origin CA 인증서를 직접 서비스하지 않는다. 기존 프록시 상태에서 전환할 때는 공인 인증서 준비를 확인하고 DNS를 변경한다. [Caddy 자동 HTTPS](https://caddyserver.com/docs/automatic-https), [Cloudflare 프록시 상태](https://developers.cloudflare.com/dns/proxy-status/)
 

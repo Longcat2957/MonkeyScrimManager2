@@ -19,12 +19,12 @@ vite.config.*.timestamp-*
 .tmp
 /.scratch/
 /artifacts/
-/.aws/
 
-# Impeccable 설치·훅·작업 파일. 확정 목업은 mocks/.gitignore에서 개별 허용한다.
-/.agents/skills/impeccable/
-/.codex/hooks.json
+# 로컬 개발 도구 설정과 자격 증명
+.aws/
+.agents/
+.codex/
+.impeccable/
+.vscode/
 /.github/skills/impeccable/
 /.github/hooks/impeccable.json
-**/.impeccable/*
-!/apps/web/.impeccable/mocks/

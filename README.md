@@ -32,7 +32,7 @@ pnpm build
 | --- | --- |
 | 유지할 MSM1 규칙과 MSM2에서 바꾼 점 | [프로젝트 목적](docs/purpose.md) · [MSM1 대조](docs/backend-plan.md) |
 | 웹 화면과 조작 | [웹 문서](docs/web/README.md) |
-| 화면 디자인 | [Rift 원본 HTML](apps/web/.impeccable/mocks/decision/rift-tactical.html) · [자체 Svelte 컴포넌트와 Tailwind 토큰](docs/web/design-system.md) |
+| 화면 디자인 | [Rift 원본 HTML](docs/web/rift-tactical.html) · [자체 Svelte 컴포넌트와 Tailwind 토큰](docs/web/design-system.md) |
 | SvelteKit 서버와 데이터 | [서버 구조](apps/web/src/lib/server/README.md) · [DB 관계](docs/database-erd.md) |
 | 경기 결과와 점수 | [ROFL 적재 계약](docs/rofl-import.md) · [MMR](docs/mmr.md) |
 | 외부 연동과 운영 | [Riot API](docs/riot-api.md) · [Discord 봇](docs/bot.md) · [배포·복구](docs/deployment.md) |
