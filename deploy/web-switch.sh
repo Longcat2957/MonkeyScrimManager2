@@ -92,17 +92,17 @@ case "$mode" in
 esac
 test -n "$image"
 
-# 활성 색상이 같은 이미지·설정으로 healthy하면 서비스별 선택 배포처럼 건너뛴다.
+# 활성 색상이 healthy하고, 대상 이미지를 넣어도 Compose가 재생성하지 않으면 서비스별 선택 배포처럼 건너뛴다.
+# 이미지·서비스 설정·env 파일 변경 판단은 Compose의 재생성 판단(--dry-run)에 맡긴다.
+# Compose 5.1.1의 `config --hash`는 컨테이너 라벨과 다른 값을 내므로 직접 비교하지 않는다.
 # unhealthy·정지 상태는 같은 릴리스라도 새 색상으로 교체해 DB 접근 장애 등을 드러낸다.
 if [[ -n "$active" ]]; then
     current=$(container_of "$active")
     if [[ -n "$current" ]]; then
-        read -r current_image current_hash health < <(docker inspect --format \
-            '{{.Image}} {{index .Config.Labels "com.docker.compose.config-hash"}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-            "$current")
-        target_image=$(docker image inspect --format '{{.Id}}' "$image" 2> /dev/null || true)
-        desired_hash=$(docker compose --profile "web-$active" config --hash "web-$active" | awk '{ print $2 }')
-        if [[ "$health" == healthy && "$current_image" == "$target_image" && "$current_hash" == "$desired_hash" ]]; then
+        health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$current")
+        plan=$(env "MSM2_WEB_${active^^}_IMAGE=$image" docker compose --profile "web-$active" \
+            up -d --no-deps --dry-run "web-$active" 2>&1)
+        if [[ "$health" == healthy && "$plan" != *Recreate* ]]; then
             # 이전 전환이 커밋 후 구 색상을 정지하기 전에 중단됐다면 남은 비활성 색상을 정리한다.
             if [[ -n "$(container_of "$idle")" ]]; then
                 printf '남은 비활성 웹을 정지합니다: web-%s\n' "$idle"

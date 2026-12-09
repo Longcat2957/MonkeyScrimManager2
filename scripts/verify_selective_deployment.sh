@@ -93,8 +93,17 @@ services:
             - ./caddy:/etc/caddy:ro
         stop_grace_period: 1s
 YAML
+# 운영 web처럼 raw env 파일과 의존성을 가져 Compose의 재생성 판단을 같은 조건에서 검증한다.
 web_service='
         command: ["node", "/server.mjs"]
+        env_file:
+            - path: ./web.env
+              format: raw
+        depends_on:
+            postgres:
+                condition: service_started
+            migrate:
+                condition: service_completed_successfully
         stop_grace_period: 20s
         healthcheck:
             test: ["CMD", "node", "/health.mjs"]
@@ -110,6 +119,7 @@ services:
         image: \${MSM2_WEB_GREEN_IMAGE:?}
         profiles: [web-green]$web_service
 YAML
+: > web.env
 printf 'http://:3000 {\n    import application.caddy\n}\n' > caddy/Caddyfile
 cp "$root/deploy/caddy/application.caddy" caddy/
 
@@ -307,4 +317,12 @@ apply v2 v1
 [[ "$(snapshot migrate)" != "$migration" && "$(snapshot bot)" != "$bot" && "$(snapshot postgres)" == "$pg" ]]
 [[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(asset v1)" == v1 && "$(asset v2)" == v2 ]]
 if asset v3 > /dev/null 2>&1; then exit 1; fi
-printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·잔여 색상 정리·중단 복구·unhealthy 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
+
+# 13. web.env만 변경: 같은 이미지라도 새 색상으로 무중단 교체한다.
+printf 'TEST_SETTING=1\n' > web.env
+apply v1 v1
+[[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(snapshot web-blue)" == *' false' ]]
+green=$(snapshot web-green)
+apply
+[[ "$(snapshot web-green)" == "$green" ]]
+printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·잔여 색상 정리·중단 복구·unhealthy 교체·env 변경 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
