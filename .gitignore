@@ -14,7 +14,17 @@ dist/
 Thumbs.db
 vite.config.*.timestamp-*
 
-# Local replay samples and analysis outputs.
+# 로컬 샘플·분석 결과·검토 산출물
 /samples/
 .tmp
-/artifacts/ui-review/
+/.scratch/
+/artifacts/
+/.aws/
+
+# Impeccable 설치·훅·작업 파일. 확정 목업은 mocks/.gitignore에서 개별 허용한다.
+/.agents/skills/impeccable/
+/.codex/hooks.json
+/.github/skills/impeccable/
+/.github/hooks/impeccable.json
+**/.impeccable/*
+!/apps/web/.impeccable/mocks/
