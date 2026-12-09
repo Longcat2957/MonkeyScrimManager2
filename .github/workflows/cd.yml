@@ -22,6 +22,13 @@ jobs:
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
+            - name: 서비스별 빌드 입력 확인
+              run: |
+                  set -euo pipefail
+                  for service in web bot migrate; do
+                      tag=$(bash deploy/image-tag.sh "$service")
+                      echo "MSM2_${service^^}_TAG=$tag" >> "$GITHUB_ENV"
+                  done
             - name: VPS에 설정 전송·배포
               env:
                   VPS_HOST: ${{ vars.VPS_HOST }}
@@ -49,10 +56,10 @@ jobs:
                       rm -rf -- "$RUNNER_TEMP/msm2-ssh"
                   }
                   trap cleanup EXIT
-                  tar -czf "$RUNNER_TEMP/deploy.tar.gz" -C deploy compose.yml compose.app.yml deploy.sh caddy prometheus grafana
+                  tar -czf "$RUNNER_TEMP/deploy.tar.gz" -C deploy compose.yml compose.app.yml deploy.sh apply-app.sh caddy prometheus grafana
                   ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" "mkdir -m 700 -p '$staging'"
                   scp "${ssh_options[@]}" -P "$VPS_PORT" "$RUNNER_TEMP/deploy.tar.gz" "$destination:$staging/deploy.tar.gz"
                   ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" "tar -xzf '$staging/deploy.tar.gz' -C '$staging'"
-                  image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+                  repository="ghcr.io/${GITHUB_REPOSITORY,,}"
                   printf '%s' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" \
-                      "bash '$staging/deploy.sh' '$VPS_DEPLOY_PATH' '$image' '$GITHUB_ACTOR'"
+                      "bash '$staging/deploy.sh' '$VPS_DEPLOY_PATH' '$repository' '$GITHUB_ACTOR' '$GITHUB_SHA' '$MSM2_WEB_TAG' '$MSM2_BOT_TAG' '$MSM2_MIGRATE_TAG'"

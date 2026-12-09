@@ -4,7 +4,7 @@
 
 ## Docker Compose 운영: 인프라 통합
 
-운영 Compose 프로젝트는 `monkeybot`이다. 웹 주소는 `https://monkeybot.lol`, `bot.monkeybot.lol`은 예약이다. Cloudflare DNS only로 VPS에 직접 연결하고, Caddy가 공인 HTTPS 인증서를 발급·갱신한다. dev CI가 공통 앱 이미지를 발행하며 main CD가 VPS의 Compose 서비스를 갱신한다.
+운영 Compose 프로젝트는 `monkeybot`이다. 웹 주소는 `https://monkeybot.lol`, `bot.monkeybot.lol`은 예약이다. Cloudflare DNS only로 VPS에 직접 연결하고, Caddy가 공인 HTTPS 인증서를 발급·갱신한다. dev CI가 서비스별 이미지를 발행하며 main CD가 VPS의 Compose 서비스를 갱신한다.
 
 | 위치 | 역할 |
 | --- | --- |
@@ -113,30 +113,41 @@ Prometheus와 Grafana 이미지는 digest로 고정한다. `docker compose up`�
 
 [ci.yml](../.github/workflows/ci.yml)은 **dev push**에서 Ubuntu 24.04·Node 24·pnpm 10.20.0으로 검사하고 GHCR에 이미지를 발행한다. main은 아래 CD의 배포 트리거다. CI에는 저장소 읽기와 GHCR 발행에 필요한 `packages: write`만 부여한다. 운영 서버 접속·명령 등록·실제 봇 기동은 하지 않는다.
 
-잠금 파일로 의존성을 한 번 설치한 뒤 같은 러너에서 `pnpm check`와 `pnpm test`를 병렬 실행한다. `check`는 포맷·브랜딩·웹/봇 타입을, `test`는 DB 없이 실행하는 기본 웹·봇 단위 테스트를 검사한다. 두 명령이 모두 성공해야 공통 이미지 빌드·GHCR 발행을 시작한다. 병렬화 효과는 별도 실행 없이 변경 전후 정상 dev push 각 5회의 검사 시작부터 이미지 발행 완료까지 걸린 시간의 중앙값으로 비교한다.
+잠금 파일로 의존성을 한 번 설치한 뒤 같은 러너에서 `pnpm check`와 `pnpm test`를 병렬 실행한다. `check`는 포맷·브랜딩·웹/봇 타입을, `test`는 DB 없이 실행하는 기본 웹·봇 단위 테스트를 검사한다. 두 명령이 모두 성공하면 웹·봇·마이그레이션 이미지를 병렬로 확인·발행한다. 병렬화 효과는 별도 실행 없이 변경 전후 정상 dev push 각 5회의 검사 시작부터 이미지 발행 완료까지 걸린 시간의 중앙값으로 비교한다.
 
 CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP 통합·브라우저·환경 분리·이미지 기동 검사를 넣지 않는다. 필요한 통합 검사는 개발자가 기존 `pnpm test:hard`, `pnpm test:browser`, 아래 격리 배포 도구로 별도 실행한다. 운영 DB 접속 정보·Discord/Riot 자격 증명·배포 키도 CI에 전달하지 않는다. 원격 Actions 통과 여부는 해당 push의 실제 실행 결과로 확인한다.
 
-### 공통 앱 이미지
+### 서비스별 앱 이미지
 
-[Dockerfile](../Dockerfile)은 잠금 파일로 의존성을 설치하고 웹·봇을 함께 빌드한다. Node 24의 고정 digest를 사용하고 최종 컨테이너는 `node` 사용자로 실행한다. 웹·봇·migration은 같은 이미지에서 서로 다른 명령과 환경으로 실행하며 Drizzle Kit와 pnpm workspace 의존성 구조를 유지한다.
+[빌드 입력 목록](../deploy/image-tag.sh)은 Git에 기록된 파일의 경로·모드·내용으로 서비스 태그를 계산하고 같은 파일로 빌드 컨텍스트를 만든다. [Dockerfile](../Dockerfile)은 고정한 Node 24 이미지와 pnpm 잠금 파일을 사용하며 최종 프로세스는 `node` 사용자로 실행한다.
 
-CI는 검증된 커밋을 한 번 빌드해 `ghcr.io/longcat2957/monkeyscrimmanager2:<커밋 SHA>`와 `:dev`로 발행한다. GHCR 로그인에는 Actions의 기본 `GITHUB_TOKEN`을 사용한다. `:dev`는 개발용이며 운영 배포 대상을 선택하는 데 사용하지 않는다.
+| 변경 | 새 이미지 대상 |
+| --- | --- |
+| 웹 화면·API·정적 파일 | web |
+| Discord 봇 코드 | bot |
+| Drizzle SQL·journal·설정 | migrate |
+| 웹의 DB 스키마 소스 | web, migrate |
+| 웹 패키지 설정 | web, migrate |
+| 공유 봇 API 계약 | web, bot |
+| 공통 Dockerfile·workspace 설정·루트 패키지·잠금 파일 | web, bot, migrate |
+| 문서·테스트만 변경 | 기존 이미지 재사용 |
 
-Compose의 이미지 설정은 `MSM2_APP_IMAGE` 하나다. 실제 서비스 비밀 값은 기존 VPS 환경 파일에서 읽는다.
+GHCR 태그는 `<서비스>-<빌드 입력 SHA256>`이다. 기존 태그가 있으면 그대로 재사용한다. CI는 이 이미지의 같은 manifest에 `<서비스>-<커밋 SHA>` 태그도 연결한다. CD는 main의 정확한 SHA 태그를 받아 체크아웃한 소스로 계산한 입력 라벨을 대조한 뒤 `MSM2_WEB_IMAGE`, `MSM2_BOT_IMAGE`, `MSM2_MIGRATE_IMAGE`에 각각 digest를 기록한다. 이미지의 OCI revision은 해당 이미지를 처음 빌드한 커밋이다. 운영 중인 digest와 롤백에 필요한 이미지는 GHCR에 보관한다.
+
+로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다.
 
 ## main 배포
 
-[cd.yml](../.github/workflows/cd.yml)은 **main push**에서 `production` Environment의 SSH 설정으로 VPS에 배포한다. dev CI가 성공한 커밋으로 main을 fast-forward한다. 별도 merge·squash 커밋을 만들면 SHA가 달라져 해당 이미지가 없으므로 배포되지 않는다. CD는 재빌드하거나 CI 검사를 반복하지 않으며 진행 중인 배포를 취소하지 않는다.
+[cd.yml](../.github/workflows/cd.yml)은 **main push**에서 `production` Environment의 SSH 설정으로 VPS에 배포한다. dev CI가 성공한 커밋으로 main을 fast-forward한다. 별도 merge·squash 커밋은 대응하는 CI 발행 태그가 없어 배포되지 않는다. CD는 재빌드하거나 CI 검사를 반복하지 않으며 진행 중인 배포를 취소하지 않는다.
 
 `monkeybot.lol`의 A 레코드는 VPS `141.164.46.191`을 가리키고 Cloudflare 프록시는 **DNS only**로 둔다. 권한 DNS는 Cloudflare에 유지하고 HTTP 프록시 경유만 해제한다. AAAA는 VPS에서 실제로 서비스하는 공개 IPv6가 있을 때만 유지한다. Caddy에 도메인과 외부 80·443 접근을 제공하면 공인 인증서를 자동 발급·갱신한다. DNS only에서는 Cloudflare SSL/TLS 모드가 브라우저와 VPS 사이의 TLS를 처리하지 않으며 Cloudflare Origin CA 인증서를 직접 서비스하지 않는다. 기존 프록시 상태에서 전환할 때는 공인 인증서 준비를 확인하고 DNS를 변경한다. [Caddy 자동 HTTPS](https://caddyserver.com/docs/automatic-https), [Cloudflare 프록시 상태](https://developers.cloudflare.com/dns/proxy-status/)
 
 Discord 앱은 멤버 동기화에 필요한 **Server Members Intent**를 활성화한다. [Discord 앱 설정](https://discord.com/developers/docs/resources/application#edit-current-application)
 
 1. Compose·Caddy 설정과 [deploy.sh](../deploy/deploy.sh)를 임시 디렉터리로 전송한다.
-2. Actions의 `GITHUB_TOKEN`으로 GHCR에 로그인해 main 커밋 SHA 태그를 받는다. 이미지가 없거나 받은 digest의 revision 라벨이 해당 SHA와 다르면 백업·설정 변경 전에 중단한다. 일치하면 같은 digest를 웹·봇·migration에 고정한다.
+2. Actions의 `GITHUB_TOKEN`으로 GHCR에 로그인해 세 서비스 이미지를 받는다. 하나라도 누락되거나 빌드 입력이 다르면 운영 설정 변경 전에 중단한다.
 3. `/var/backups/monkeybot/release-<UTC시각>-…`에 기존 Compose·프록시 설정과 `msm2_main` custom dump·SHA256을 보관한다. 백업 검사가 실패하면 배포를 중단한다.
-4. migration 성공·웹/봇 healthy를 기다리고 Caddy 설정을 검사한다. 최초 전환에서는 기존 nginx를 중지해 80·443을 넘긴 뒤 Caddy를 올린다. 전환이 실패하면 Caddy를 중지하고 이전 nginx를 다시 시작하며 성공한 뒤 이전 nginx 컨테이너를 제거한다.
+4. PostgreSQL 준비 후 이전 migration 컨테이너가 같은 이미지로 정상 종료했는지 확인한다. 이미지가 달라졌거나 성공 기록이 없으면 migration을 먼저 실행한다. 이어서 웹·봇·모니터링을 서비스별로 `--no-deps`로 조정하며, 각각 healthy를 기다린다. Compose는 이미지·실행 설정이 같은 정상 컨테이너를 재생성하지 않는다. 서비스 설정이나 env 파일을 직접 바꾼 경우에는 해당 서비스가 재생성될 수 있다. 기존 공통 이미지에서 처음 전환할 때는 웹·봇이 각각 한 번 교체된다. 최초 전환에서는 기존 nginx를 중지해 80·443을 넘긴 뒤 Caddy를 올린다. 전환이 실패하면 Caddy를 중지하고 이전 nginx를 다시 시작하며 성공한 뒤 이전 nginx 컨테이너를 제거한다.
 5. Caddy를 reload하고 인증서 검증을 켠 VPS 직접 HTTPS와 공개 `/docs`의 HTTP 200을 확인한다. 리다이렉트 응답이나 인증서 검증 생략은 배포 성공으로 처리하지 않는다.
 
 VPS에서는 빌드·패키지 설치를 하지 않는다. 서비스 비밀 파일과 PostgreSQL 볼륨을 유지하며, 임시 전송 파일과 GHCR 인증 정보는 작업 종료 시 제거한다. [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/), [GHCR 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-in-a-github-actions-workflow)

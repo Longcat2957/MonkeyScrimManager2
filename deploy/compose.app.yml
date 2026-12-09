@@ -7,7 +7,7 @@ x-logging: &logging
 
 services:
     migrate:
-        image: ${MSM2_APP_IMAGE:?MSM2_APP_IMAGE에 CI에서 만든 공통 이미지를 설정해 주세요}
+        image: ${MSM2_MIGRATE_IMAGE:?MSM2_MIGRATE_IMAGE에 서비스 이미지를 설정해 주세요}
         working_dir: /app/apps/web
         command: ['node', 'node_modules/drizzle-kit/bin.cjs', 'migrate']
         restart: 'no'
@@ -22,7 +22,7 @@ services:
         logging: *logging
 
     web:
-        image: ${MSM2_APP_IMAGE:?MSM2_APP_IMAGE에 CI에서 만든 공통 이미지를 설정해 주세요}
+        image: ${MSM2_WEB_IMAGE:?MSM2_WEB_IMAGE에 서비스 이미지를 설정해 주세요}
         working_dir: /app/apps/web
         command: ['node', 'build/index.js']
         restart: unless-stopped
@@ -54,7 +54,7 @@ services:
         logging: *logging
 
     bot:
-        image: ${MSM2_APP_IMAGE:?MSM2_APP_IMAGE에 CI에서 만든 공통 이미지를 설정해 주세요}
+        image: ${MSM2_BOT_IMAGE:?MSM2_BOT_IMAGE에 서비스 이미지를 설정해 주세요}
         working_dir: /app/apps/bot
         command: ['node', 'dist/index.js']
         restart: unless-stopped

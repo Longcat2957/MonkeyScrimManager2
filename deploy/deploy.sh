@@ -3,8 +3,10 @@ set -euo pipefail
 umask 077
 
 deploy_dir=${1:?배포 경로가 필요합니다}
-image=${2:?CI 이미지가 필요합니다}
+repository=${2:?GHCR 저장소가 필요합니다}
 registry_user=${3:?GHCR 사용자가 필요합니다}
+revision=${4:?배포할 커밋 SHA가 필요합니다}
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd -- "$deploy_dir"
 test -f .env
@@ -31,16 +33,26 @@ cleanup() {
 }
 trap cleanup EXIT
 docker login ghcr.io --username "$registry_user" --password-stdin
-docker pull "$image"
-resolved_image=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
-revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$resolved_image")
-if [[ ! "$revision" =~ ^[0-9a-f]{40}$ || "${image##*:}" != "$revision" ]]; then
-    printf '배포 중단: 요청 이미지 %s와 이미지 revision %s가 일치하지 않습니다.\n' "$image" "$revision" >&2
-    exit 1
-fi
+# 태그를 한 번만 해석하고, 이 pull이 받은 정확한 digest와 입력 라벨을 대조한다.
+resolve_image() {
+    local service=$1 tag=$2 digest pinned label
+    [[ "$tag" =~ ^${service}-[0-9a-f]{64}$ ]] || return 1
+    digest=$(docker pull "$repository:$service-$revision" | awk '$1 == "Digest:" { print $2 }') || return 1
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    pinned="$repository@$digest"
+    label=$(docker image inspect --format '{{index .Config.Labels "io.monkeybot.build-input"}}' "$pinned") || return 1
+    if [[ "$label" != "$tag" ]]; then
+        printf '배포 중단: %s의 빌드 입력 라벨이 일치하지 않습니다.\n' "$service" >&2
+        return 1
+    fi
+    printf '%s\n' "$pinned"
+}
+web_image=$(resolve_image web "${5:?웹 태그가 필요합니다}")
+bot_image=$(resolve_image bot "${6:?봇 태그가 필요합니다}")
+migrate_image=$(resolve_image migrate "${7:?마이그레이션 태그가 필요합니다}")
 
 backup_dir=$(mktemp -d /var/backups/monkeybot/release-"$(date -u +%Y%m%dT%H%M%SZ)"-XXXXXX)
-for path in .env compose.yml compose.app.yml deploy.sh nginx caddy prometheus grafana; do
+for path in .env compose.yml compose.app.yml deploy.sh apply-app.sh nginx caddy prometheus grafana; do
     if [[ -e "$path" ]]; then cp -a "$path" "$backup_dir/"; fi
 done
 docker compose -f compose.yml exec -T postgres sh -c \
@@ -51,19 +63,21 @@ docker compose -f compose.yml exec -T postgres pg_restore --list < "$backup_dir/
 printf '배포 전 백업: %s\n' "$backup_dir"
 
 if [[ "$source_dir" != "$deploy_dir" ]]; then
-    cp "$source_dir/compose.yml" "$source_dir/compose.app.yml" "$source_dir/deploy.sh" .
+    cp "$source_dir/compose.yml" "$source_dir/compose.app.yml" "$source_dir/deploy.sh" "$source_dir/apply-app.sh" .
     mkdir -p caddy prometheus grafana
     cp -a "$source_dir/caddy/." caddy/
     cp -a "$source_dir/prometheus/." prometheus/
     cp -a "$source_dir/grafana/." grafana/
 fi
 # 운영 비밀 파일을 읽거나 변경하지 않고 Compose의 실행 파일·이미지만 갱신한다.
-python3 - "$resolved_image" <<'PY'
+python3 - "$web_image" "$bot_image" "$migrate_image" <<'PY'
 import os, pathlib, sys
 path = pathlib.Path('.env')
 keys = {'COMPOSE_FILE', 'MSM2_APP_IMAGE', 'MSM2_WEB_IMAGE', 'MSM2_BOT_IMAGE', 'MSM2_MIGRATE_IMAGE', 'MSM2_MIGRATION_IMAGE'}
 lines = [line for line in path.read_text().splitlines() if line.split('=', 1)[0] not in keys]
-lines += ['COMPOSE_FILE=compose.yml:compose.app.yml', 'MSM2_APP_IMAGE=' + sys.argv[1]]
+lines.append('COMPOSE_FILE=compose.yml:compose.app.yml')
+for key, image in zip(('MSM2_WEB_IMAGE', 'MSM2_BOT_IMAGE', 'MSM2_MIGRATE_IMAGE'), sys.argv[1:]):
+    lines.append(key + '=' + image)
 temporary = path.with_name('.env.next')
 temporary.write_text('\n'.join(lines) + '\n')
 temporary.chmod(0o600)
@@ -74,8 +88,9 @@ docker compose pull caddy prometheus
 docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
 # 앱과 migration을 먼저 준비하여 최초 nginx→Caddy 전환의 포트 중단을 줄인다.
-docker compose up -d --wait --wait-timeout 180 web bot
-docker compose up -d --wait --wait-timeout 120 prometheus grafana
+bash ./apply-app.sh "$migrate_image"
+docker compose up -d --no-deps --wait --wait-timeout 120 prometheus
+docker compose up -d --no-deps --wait --wait-timeout 120 grafana
 mapfile -t legacy_proxies < <(docker ps -q \
     --filter label=com.docker.compose.project=monkeybot \
     --filter label=com.docker.compose.service=nginx)
@@ -115,5 +130,5 @@ if [[ "$http_status" != 200 ]]; then
 fi
 deployment_complete=true
 if [[ ${#legacy_proxies[@]} -gt 0 ]]; then docker rm "${legacy_proxies[@]}"; fi
-printf '배포 완료: %s (%s)\n' "$resolved_image" "$revision"
+printf '배포 완료: web=%s bot=%s migrate=%s\n' "$web_image" "$bot_image" "$migrate_image"
 docker compose ps
