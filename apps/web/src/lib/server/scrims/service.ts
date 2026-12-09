@@ -1,3 +1,4 @@
+import { noteRequestTarget } from '../operations/context.ts';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import {
     playCapacity,
@@ -90,6 +91,7 @@ export async function lockScrim(
         .for('update');
     if (!row) throw new DomainError('NOT_FOUND', '내전을 찾을 수 없어요');
     await assertGuildAccess(tx, actor, guildId, manager);
+    noteRequestTarget(row.guildId, row.id);
     if (expectedRevision !== undefined) assertRevision(row.revision, expectedRevision);
     return row;
 }
@@ -367,14 +369,15 @@ export async function createRegistrationInTransaction(
     await fillStandbyVacancies(tx, row.id, row.teamCount);
     const active = await registrations(tx, row.id);
     const current = active.find((registration) => registration.userId === user.userId);
-    if (current) throw new DomainError('CONFLICT', '이미 신청했어요');
+    if (current)
+        throw new DomainError('CONFLICT', '이미 신청했어요', undefined, { reason: 'ALREADY_REGISTERED' });
     const hasPlaySlot =
         active.filter((entry) => entry.status === 'selected').length < playCapacity(row.teamCount);
     const availableAt = validateStandbyTime(next.availableAt);
     checkStandbySchedule(row, options.expectedScheduledAt, availableAt);
     const status = !availableAt && hasPlaySlot ? 'selected' : 'standby';
     if (status === 'standby' && active.length >= registrationCapacity(row))
-        throw new DomainError('CONFLICT', '신청 정원이 찼어요');
+        throw new DomainError('CONFLICT', '신청 정원이 찼어요', undefined, { reason: 'CAPACITY_FULL' });
     await requireUnusedAccount(tx, row.id, next.riotAccountId, participant?.id);
     const [membership] = await tx
         .select({ nickname: guildMembers.nickname })
@@ -528,7 +531,7 @@ export async function setOwnStandbyInTransaction(
         mine.status === 'selected' &&
         active.filter((entry) => entry.status === 'standby').length >= registrationCapacity(row)
     )
-        throw new DomainError('CONFLICT', '대기 정원이 찼어요');
+        throw new DomainError('CONFLICT', '대기 정원이 찼어요', undefined, { reason: 'CAPACITY_FULL' });
     await tx
         .update(scrimParticipantRegistrations)
         .set({ status: 'standby', availableAt })
@@ -748,7 +751,9 @@ export async function closeRecruitment(
         if (selected !== playCapacity(row.teamCount))
             throw new DomainError(
                 'CONFLICT',
-                `선발 인원이 ${playCapacity(row.teamCount)}명이어야 해요 (현재 ${selected}명)`
+                `선발 인원이 ${playCapacity(row.teamCount)}명이어야 해요 (현재 ${selected}명)`,
+                undefined,
+                { reason: 'SELECTED_COUNT_MISMATCH' }
             );
         const teams = await tx
             .select()

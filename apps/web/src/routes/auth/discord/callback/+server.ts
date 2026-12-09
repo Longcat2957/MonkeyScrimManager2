@@ -1,4 +1,5 @@
-import { error, redirect } from '@sveltejs/kit';
+import { routeError } from '#lib/server/http.ts';
+import { redirect } from '@sveltejs/kit';
 import { getOAuthConfig } from '#lib/server/auth/config.ts';
 import { OAUTH_COOKIE, SESSION_COOKIE, authCookieOptions } from '#lib/server/auth/cookies.ts';
 import { fetchDiscordProfile, readOAuthTransaction, validateOAuthCallback } from '#lib/server/auth/oauth.ts';
@@ -31,7 +32,7 @@ export const GET: RequestHandler = async ({ url, cookies, locals, setHeaders }) 
         locals.session = issued.session;
         returnTo = transaction.returnTo;
     } catch (cause) {
-        if (cause instanceof DomainError) error(cause.status, cause.message);
+        if (cause instanceof DomainError) routeError(cause);
         throw cause;
     }
     redirect(303, returnTo);

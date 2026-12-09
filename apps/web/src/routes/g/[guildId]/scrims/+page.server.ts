@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail } from '@sveltejs/kit';
 import { readScrimSettingsForm } from '#lib/features/scrims/settings.ts';
@@ -66,7 +67,7 @@ export const load: PageServerLoad = async ({ parent, params, url, locals }) => {
     };
 };
 
-export const actions: Actions = {
+const pageActions: Actions = {
     create: async ({ request, params, locals, setHeaders }) => {
         if (!(dev && findMockGuild(params.guildId))) {
             try {
@@ -93,3 +94,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);

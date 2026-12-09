@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
@@ -7,7 +8,8 @@ import { prepareHttpAuctionFixture } from '../../support/http-auction-fixtures.t
 
 test('실제 경매 action은 추첨·유찰 복귀의 취소와 권한·revision을 보존한다', async (t) => {
     const f = await createHttpFixture(t);
-    const { path, manager, member, revision, action, setup } = await prepareHttpAuctionFixture(f);
+    const { path, manager, member, revision, action, setup, teams, scrim } =
+        await prepareHttpAuctionFixture(f);
     assertAction(await setup(), 200);
     assertAction(await action('start'), 200);
     assertAction(await action('draw'), 200);
@@ -29,6 +31,21 @@ test('실제 경매 action은 추첨·유찰 복귀의 취소와 권한·revisio
         .select()
         .from(schema.auctionLots)
         .where(eq(schema.auctionLots.status, 'open'));
+    for (const [lotId, price, reason] of [
+        [randomUUID(), '1', 'AUCTION_CANDIDATE_CHANGED'],
+        [opened!.id, '101', 'AUCTION_POINTS_EXCEEDED']
+    ] as const) {
+        const reply = await action('award', { lotId, price, teamId: teams[0]!.id });
+        assertAction(reply, 409);
+        const [logged] = await f.db
+            .select()
+            .from(schema.webRequestErrors)
+            .where(eq(schema.webRequestErrors.requestId, reply.response.headers.get('x-request-id')!));
+        assert.deepEqual(
+            [logged?.code, logged?.action, logged?.reason, logged?.scrimId],
+            ['CONFLICT', 'award', reason, scrim.id]
+        );
+    }
     assertAction(await action('pass', { lotId: opened!.id }), 200);
     assertAction(await action('restore', { participantId: opened!.scrimParticipantId }), 200);
     assertAction(await action('revert'), 200);

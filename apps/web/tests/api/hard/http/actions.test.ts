@@ -115,6 +115,27 @@ test('HTTP: 관리자 모집 생성은 멱등이며 일반 멤버·잘못된 입
     assert.equal(rows.length, 1);
     assert.equal(rows[0]!.title, settings.title);
     assert.equal(rows[0]!.mmrSeasonId, f.season.id);
+    const scrim = rows[0]!;
+    for (const [revision, reason] of [
+        [scrim.revision + 1, 'REVISION_MISMATCH'],
+        [scrim.revision, 'SELECTED_COUNT_MISMATCH']
+    ] as const) {
+        const reply = await f.action(
+            path + '/' + scrim.id,
+            'advance',
+            { expectedRevision: String(revision), key: 'close' },
+            admin.cookie
+        );
+        assertAction(reply, 409);
+        const [logged] = await f.db
+            .select()
+            .from(schema.webRequestErrors)
+            .where(eq(schema.webRequestErrors.requestId, reply.response.headers.get('x-request-id')!));
+        assert.deepEqual(
+            [logged?.action, logged?.reason, logged?.scrimId],
+            ['closeRecruitment', reason, scrim.id]
+        );
+    }
 });
 
 test('HTTP: 본인 신청·수정·철회는 저장되고 다른 계정 신청과 오래된 revision은 거절한다', async (t) => {

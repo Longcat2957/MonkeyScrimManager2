@@ -11,12 +11,18 @@ import { refreshGuildViewAccess } from '#lib/server/guild/access.ts';
 import {
     observeRequest,
     noteResponseStatus,
-    currentOperationCode,
-    noteOperationIssue,
+    errorSnapshot,
+    statusCode,
+    type RequestDiagnostics,
     notePhase,
     requestMethod
 } from '#lib/server/operations/context.ts';
-import { noteRequestError, operationalFailure, OperationLimitError } from '#lib/server/operations/errors.ts';
+import {
+    classifyFailure,
+    noteFinalError,
+    operationalFailure,
+    OperationLimitError
+} from '#lib/server/operations/errors.ts';
 import { getDb } from '#lib/server/db/index.ts';
 import { getActiveRegion } from '#lib/server/riot/account.ts';
 import { startAuctionWorker } from '#lib/server/riot/auction-worker.ts';
@@ -82,11 +88,17 @@ export const init: ServerInit = () => {
     });
 };
 
-async function recordError(event: RequestEvent, status: number, kind: CaughtError['kind'] | null) {
+async function recordError(
+    event: RequestEvent,
+    status: number,
+    kind: CaughtError['kind'] | null,
+    info = errorSnapshot(event.locals.diagnostics, status, event.locals.verifiedGuildId)
+) {
     if (building || !DATABASE_URL?.trim()) return;
     try {
         await storeRequestError(getDb(), {
             requestId: (event.locals.requestId ??= randomUUID()),
+            ...info,
             guildId: event.locals.verifiedGuildId ?? null,
             method: requestMethod(event.request.method),
             route: event.route.id,
@@ -101,11 +113,14 @@ async function recordError(event: RequestEvent, status: number, kind: CaughtErro
 export const handle: Handle = async ({ event, resolve }) => {
     event.locals.requestId = randomUUID();
     event.locals.pendingRequestError = null;
+    const diagnostics: RequestDiagnostics = {};
+    event.locals.diagnostics = diagnostics;
     event.setHeaders({ 'x-request-id': event.locals.requestId });
     return observeRequest(
         {
             requestId: event.locals.requestId,
             routeId: event.route.id,
+            diagnostics,
             method: event.request.method,
             isDataRequest: event.isDataRequest,
             onGuildVerified(guildId) {
@@ -155,7 +170,7 @@ export const handle: Handle = async ({ event, resolve }) => {
                     noteResponseStatus(cause.status);
                     throw cause;
                 }
-                noteRequestError(cause);
+                noteFinalError(cause);
                 if (cause instanceof DomainError || cause instanceof OperationLimitError) {
                     noteResponseStatus(cause.status);
                     error(cause.status, cause.message);
@@ -164,8 +179,10 @@ export const handle: Handle = async ({ event, resolve }) => {
             } finally {
                 const issue = event.locals.pendingRequestError;
                 delete event.locals.pendingRequestError;
-                if (issue) await recordError(event, issue.status, issue.kind);
+                if (issue) await recordError(event, issue.status, issue.kind, issue.info);
                 else if (response && response.status >= 400 && response.status <= 599) {
+                    if (diagnostics.failure?.status !== response.status)
+                        diagnostics.failure = { status: response.status, code: statusCode(response.status) };
                     await recordError(event, response.status, null);
                 }
             }
@@ -175,30 +192,19 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 /** SvelteKit 기본 원시 오류 출력 대신 요청 요약의 허용된 코드만 남긴다. 공개 오류 문구는 유지한다. */
 export const handleError: HandleServerError = ({ event, kind, error: cause }) => {
+    if (event.locals.pendingRequestError) return {};
     const status = kind === 'unknown' ? 500 : cause.status;
-    if (kind === 'unknown') noteRequestError(cause);
-    else if (!currentOperationCode()) {
-        noteOperationIssue(
-            status === 404
-                ? 'NOT_FOUND'
-                : status === 403
-                  ? 'FORBIDDEN'
-                  : status === 401
-                    ? 'UNAUTHENTICATED'
-                    : status === 409
-                      ? 'CONFLICT'
-                      : status === 400
-                        ? 'INVALID_INPUT'
-                        : status === 503
-                          ? 'SERVICE_UNAVAILABLE'
-                          : 'INTERNAL_ERROR'
-        );
+    const diag = event.locals.diagnostics;
+    if (diag) {
+        if (kind === 'unknown') diag.failure = classifyFailure(cause);
+        if (diag.failure?.status !== status) diag.failure = { status, code: statusCode(status) };
     }
+    const info = errorSnapshot(diag, status, event.locals.verifiedGuildId);
     // 렌더링 중 동기 훅을 유지하고, 응답이 끝난 뒤 전달된 예외도 같은 요청 ID로 저장한다.
     if (event.locals.pendingRequestError !== undefined) {
-        event.locals.pendingRequestError ??= { status, kind };
+        event.locals.pendingRequestError ??= { status, kind, info };
     } else {
-        void recordError(event, status, kind);
+        void recordError(event, status, kind, info);
     }
     return {};
 };

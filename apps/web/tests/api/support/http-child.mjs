@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 
 // 이 파일은 HTTP hard 테스트의 자식 프로세스에서만 실행한다. 운영 코드에 테스트 분기를 추가하지 않는다.
 const rules = JSON.parse(process.env.MSM2_TEST_UPSTREAMS ?? '[]');
@@ -18,6 +19,7 @@ globalThis.fetch = async (input, init) => {
         throw new Error('등록되지 않은 외부 요청을 차단했습니다.');
     }
     process.send?.({ type: 'upstream', method, path: url.origin + url.pathname });
+    if (rule.delayMs) await delay(rule.delayMs, undefined, { signal: request.signal });
     return new Response(rule.raw ?? JSON.stringify(rule.body), {
         status: rule.status ?? 200,
         headers: { 'content-type': 'application/json', ...rule.headers }

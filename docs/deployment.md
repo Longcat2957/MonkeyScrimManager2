@@ -216,7 +216,7 @@ ROFL은 큐·파일을 limiter에 저장하지 않고 입장 불가 시 바로 4
 
 원본 바이트의 복사본만 worker로 이전하고 기존 parser·identity·적재 모델을 그대로 실행한다. worker의 JS heap은 64MiB이며 파일 ArrayBuffer 등 외부 메모리는 그 heap 제한과 별도다. 파일 크기와 진행 요청 수가 함께 메모리 사용을 제한한다. 정상 파싱과 파싱 중 취소 모두 thread 종료를 기다린다. 기존 채택본 복구/중복 경로는 필요한 원본 확인 뒤 불필요한 재파싱 없이 기존 데이터·MMR 의미를 유지한다. 제한은 **프로세스별**이다. 여러 Node worker·replica에서는 합산 동시성과 사용자별 횟수가 늘어나므로 인스턴스 수·메모리·트래픽에 맞춰 각 한도를 정해야 한다. 이 구현에 분산 limiter나 새로운 서비스 의존성은 없다.
 
-요청마다 서버가 UUID를 만들고 `X-Request-ID`로 반환한다. JSON 로그에는 `event`, `requestId`, manifest의 `route` 템플릿, `kind`, 허용된 `method`, `status`, 허용된 오류 `code`, 전체 `durationMs`, `phases.sessionMs`·`accessMs`, `db.count`·`totalMs`·`maxMs`·`waitMs`·`slow`, `upstream.<target>.count`·`totalMs`·`maxMs`만 기록한다. `kind`는 `page`, `data`, `action`, `api`, `internal`, `unmatched` 중 하나다. 요청 본문·쿠키·토큰·Riot ID·원본 파일·실행자 ID·실제 경로/URL query·원시 SQL/예외 객체는 기록하지 않는다. 부분 실패도 코드만 기록하고 SvelteKit의 기본 원시 오류 출력은 대체한다. 풀의 대기 요청은 connect 호출 당시 문맥에 연결해 다른 요청에 오류를 잘못 귀속하지 않는다.
+요청마다 서버가 UUID를 만들고 `X-Request-ID`로 반환한다. JSON 로그에는 `event`, `requestId`, manifest의 `route` 템플릿, `kind`, 허용된 `method`, `status`, 허용된 오류 `code`, 오류 시 확인한 작업 `action`·사유 `reason`, 전체 `durationMs`, `phases.sessionMs`·`accessMs`, `db.count`·`totalMs`·`maxMs`·`waitMs`·`slow`, `upstream.<target>.count`·`totalMs`·`maxMs`만 기록한다. `kind`는 `page`, `data`, `action`, `api`, `internal`, `unmatched` 중 하나다. 요청 본문·쿠키·토큰·Riot ID·원본 파일·실행자 ID·실제 경로/URL query·원시 SQL/예외 객체는 기록하지 않는다. 부분 실패도 코드만 기록하고 SvelteKit의 기본 원시 오류 출력은 대체한다. 풀의 대기 요청은 connect 호출 당시 문맥에 연결해 다른 요청에 오류를 잘못 귀속하지 않는다.
 
 200ms 이상 SQL은 `event=db_slow`로 별도 기록하며 SQL 원문과 매개변수 대신 SHA-256 앞 12자리 `fingerprint`만 남긴다. 같은 fingerprint의 반복은 같은 쿼리 형태를 뜻한다. HTTP 요청과 위 시간 값은 같은 요청 문맥에서 계산해 Prometheus 메트릭으로도 누적한다.
 

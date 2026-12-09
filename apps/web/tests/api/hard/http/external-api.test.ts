@@ -1,3 +1,5 @@
+import { eq } from 'drizzle-orm';
+import { webRequestErrors } from '../../../../src/lib/server/db/schema.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHttpFixture } from '../../support/http.ts';
@@ -37,7 +39,7 @@ test('HTTP: Riot 계정·지역·LoL 프로필·빈 랭크를 실제 endpoint의
     assert.equal(f.upstreamCalls.length, before);
 });
 
-test('HTTP: Riot 429는 재시도 헤더를 보존하고 원본 비밀 응답을 숨긴다', async (t) => {
+test('HTTP: Riot 호출 제한과 시간 초과를 각각 기록하고 원본 비밀 응답을 숨긴다', async (t) => {
     const f = await createHttpFixture(t, [
         {
             method: 'GET',
@@ -45,14 +47,38 @@ test('HTTP: Riot 429는 재시도 헤더를 보존하고 원본 비밀 응답을
             status: 429,
             raw: 'upstream-private-detail',
             headers: { 'retry-after': '7' }
+        },
+        {
+            method: 'GET',
+            url: 'https://asia.api.riotgames.com/riot/account/v1/accounts/by-puuid/fixture-HttpPlayer',
+            delayMs: 2000
         }
     ]);
-    const response = await f.request('/api/lol/league/v4/entries/by-puuid/fixture-HttpPlayer');
+    const [response, timedOut] = await Promise.all([
+        f.request('/api/lol/league/v4/entries/by-puuid/fixture-HttpPlayer'),
+        f.request('/api/riot/account/v1/accounts/by-puuid/fixture-HttpPlayer')
+    ]);
     assert.equal(response.status, 429);
     assert.equal(response.headers.get('retry-after'), '7');
+    const id = response.headers.get('x-request-id')!;
+    const [row] = await f.db.select().from(webRequestErrors).where(eq(webRequestErrors.requestId, id));
+    assert.deepEqual(
+        [row!.status, row!.code, row!.reason, row!.guildId],
+        [429, 'RIOT_UNAVAILABLE', 'RATE_LIMITED', null]
+    );
+    await t.waitFor(() =>
+        f.requestObservations.some((line) => line.requestId === id && line.reason === 'RATE_LIMITED')
+    );
     const body = await response.text();
     assert.match(body, /RATE_LIMITED/);
     assert.doesNotMatch(body, /upstream-private-detail|fixture-riot-key/);
+    assert.ok(!f.logsContain('upstream-private-detail'));
+    assert.equal(timedOut.status, 504);
+    const [timeout] = await f.db
+        .select()
+        .from(webRequestErrors)
+        .where(eq(webRequestErrors.requestId, timedOut.headers.get('x-request-id')!));
+    assert.deepEqual([timeout?.code, timeout?.reason], ['RIOT_UNAVAILABLE', 'TIMEOUT']);
 });
 
 test('HTTP: 잘못된 LoL 응답은 502로 바꾸고 Data Dragon만 공개 캐시를 허용한다', async (t) => {

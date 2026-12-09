@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error as httpError, fail, type RequestEvent } from '@sveltejs/kit';
 import { parseRiotId, RIOT_ID_FORMAT_ERROR } from '#lib/features/me/riot-id.ts';
@@ -187,7 +188,7 @@ function requireMockMember(guildId: string, userId: string) {
     if (!isMockMember(guildId, userId)) throw new DomainError('NOT_FOUND', '멤버를 찾을 수 없어요');
 }
 
-export const actions: Actions = {
+const pageActions: Actions = {
     rotateSeason: async ({ request, params, locals, setHeaders }) => {
         setHeaders({ 'Cache-Control': 'no-store' });
         let name = '';
@@ -322,3 +323,5 @@ export const actions: Actions = {
             await unlinkRiotAccount(getDb(), locals.actor, params.guildId, userId, field(data, 'id'));
         })
 };
+
+export const actions: Actions = observeActions(pageActions);

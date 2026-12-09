@@ -23,6 +23,7 @@ export interface UpstreamRule {
     url: string;
     body?: unknown;
     raw?: string;
+    delayMs?: number;
     status?: number;
     headers?: Record<string, string>;
     authorization?: string;
@@ -267,6 +268,8 @@ export async function createHttpFixture(
         method: string;
         status: number;
         code: string | null;
+        action?: string;
+        reason?: string;
         durationMs: number;
     }[] = [];
     let capturedOutput = '';

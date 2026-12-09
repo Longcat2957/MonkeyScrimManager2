@@ -224,6 +224,19 @@ test('HTTP 봇: 쿠키 없이 본인 계정으로 신청·수정·철회하고 �
     );
     assert.equal(joined.registration?.status, 'selected');
     assert.deepEqual(joined.registration?.positions, ['mid', 'support']);
+    const duplicate = await requestBot(f, base + '/registrations', 'POST', {
+        ...create,
+        interactionId: interactionId()
+    });
+    assert.equal(duplicate.status, 409);
+    const [row] = await f.db
+        .select()
+        .from(schema.webRequestErrors)
+        .where(eq(schema.webRequestErrors.requestId, duplicate.headers.get('x-request-id')!));
+    assert.deepEqual(
+        [row!.action, row!.reason, row!.guildId],
+        ['botRegister', 'ALREADY_REGISTERED', HTTP_IDS.guild]
+    );
     const edited = await success<BotRegistrationContext>(
         await requestBot(f, base + '/registrations', 'PATCH', {
             ...create,

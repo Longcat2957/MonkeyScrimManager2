@@ -1,3 +1,4 @@
+import { noteFinalError } from '../operations/errors.ts';
 import { RiotError } from './errors.ts';
 
 export async function riotResponse(run: () => Promise<unknown>): Promise<Response> {
@@ -6,6 +7,7 @@ export async function riotResponse(run: () => Promise<unknown>): Promise<Respons
         return Response.json(await run(), { headers });
     } catch (error) {
         if (!(error instanceof RiotError)) throw error;
+        noteFinalError(error);
         if (error.retryAfterSeconds !== undefined) {
             headers.set('Retry-After', String(error.retryAfterSeconds));
         }

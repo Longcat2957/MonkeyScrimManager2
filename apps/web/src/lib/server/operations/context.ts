@@ -1,3 +1,4 @@
+import type { FailureDetail } from '../errors.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import {
@@ -31,8 +32,55 @@ export type OperationCode =
     | 'HTTP_ERROR'
     | 'INTERNAL_ERROR';
 
+export type ResponseFailure = {
+    status: number;
+    code: OperationCode;
+    detail?: FailureDetail;
+};
+export type RequestDiagnostics = {
+    action?: string;
+    target?: { guildId: string; scrimId: string; matchId?: string };
+    gameNumber?: number;
+    failure?: ResponseFailure;
+};
+
+export function statusCode(status: number): OperationCode {
+    switch (status) {
+        case 400:
+            return 'INVALID_INPUT';
+        case 401:
+            return 'UNAUTHENTICATED';
+        case 403:
+            return 'FORBIDDEN';
+        case 404:
+            return 'NOT_FOUND';
+        case 409:
+            return 'CONFLICT';
+        case 503:
+            return 'SERVICE_UNAVAILABLE';
+        default:
+            return status >= 500 ? 'INTERNAL_ERROR' : 'HTTP_ERROR';
+    }
+}
+
+export function errorSnapshot(diag: RequestDiagnostics = {}, status: number, verifiedGuildId?: string) {
+    const failure = diag.failure?.status === status ? diag.failure : { status, code: statusCode(status) };
+    const target = diag.target?.guildId === verifiedGuildId ? diag.target : undefined;
+    return {
+        code: failure.code,
+        action: diag.action,
+        reason: failure.detail?.reason,
+        expectedRevision: failure.detail?.expectedRevision,
+        actualRevision: failure.detail?.actualRevision,
+        scrimId: target?.scrimId,
+        matchId: target?.matchId,
+        gameNumber: diag.gameNumber
+    };
+}
+
 type Duration = { count: number; totalMs: number; maxMs: number };
 type Observation = {
+    diagnostics: RequestDiagnostics;
     requestId: string;
     onGuildVerified?: (guildId: string) => void;
     route: string;
@@ -68,6 +116,41 @@ function addDuration(target: Duration, durationMs: number) {
 /** 요청에서 실제로 확인한 길드만 서버 훅에 전달한다. */
 export function noteVerifiedGuild(guildId: string) {
     observations.getStore()?.onGuildVerified?.(guildId);
+}
+
+export function noteRequestAction(action: string) {
+    const current = observations.getStore();
+    if (current) current.diagnostics.action = action;
+}
+
+// 등록된 핸들러의 키만 사용하므로 요청 쿼리나 폼 값을 작업명으로 저장하지 않는다.
+export function observeActions<E, R>(actions: Record<string, (event: E) => R>): typeof actions {
+    const observed: typeof actions = {};
+    for (const [name, handler] of Object.entries(actions)) {
+        observed[name] = (event) => {
+            noteRequestAction(name);
+            return handler(event);
+        };
+    }
+    return observed;
+}
+
+export function noteRequestTarget(guildId: string, scrimId: string, matchId?: string) {
+    const current = observations.getStore();
+    if (current) current.diagnostics.target = { guildId, scrimId, matchId };
+}
+
+export function noteGameNumber(number: number) {
+    const current = observations.getStore();
+    if (current) current.diagnostics.gameNumber = number;
+}
+
+export function noteResponseFailure(failure: ResponseFailure) {
+    const current = observations.getStore();
+    if (current) {
+        current.diagnostics.failure = failure;
+        current.code = failure.code;
+    }
 }
 
 export function currentOperationCode() {
@@ -143,6 +226,7 @@ export function observeRequest(
     input: {
         requestId: string;
         routeId: string | null;
+        diagnostics?: RequestDiagnostics;
         method: string;
         isDataRequest?: boolean;
         onGuildVerified?: (guildId: string) => void;
@@ -153,6 +237,7 @@ export function observeRequest(
     const method = requestMethod(input.method);
     const state: Observation = {
         requestId: input.requestId,
+        diagnostics: input.diagnostics ?? {},
         onGuildVerified: input.onGuildVerified,
         route: input.routeId ?? 'unmatched',
         kind: requestKind(input.routeId, method, input.isDataRequest ?? false),
@@ -173,9 +258,9 @@ export function observeRequest(
             return response;
         } finally {
             const durationMs = performance.now() - started;
+            const failure = state.diagnostics.failure;
             const code =
-                state.code ??
-                (state.status >= 500 ? 'INTERNAL_ERROR' : state.status >= 400 ? 'HTTP_ERROR' : null);
+                failure?.code ?? state.code ?? (state.status >= 400 ? statusCode(state.status) : null);
             try {
                 recordHttpRequest({
                     route: state.route,
@@ -196,6 +281,9 @@ export function observeRequest(
                         method: state.method,
                         status: state.status,
                         code,
+                        ...(failure || state.status >= 400
+                            ? { action: state.diagnostics.action, reason: failure?.detail?.reason }
+                            : {}),
                         durationMs: round(durationMs),
                         phases: {
                             sessionMs: round(state.sessionMs),

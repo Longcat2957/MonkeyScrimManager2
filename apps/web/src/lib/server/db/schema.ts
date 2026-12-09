@@ -148,7 +148,15 @@ export const webRequestErrors = pgTable(
         method: text('method').notNull(),
         route: text('route'),
         status: integer('status').notNull(),
-        kind: text('kind').$type<CaughtError['kind']>()
+        kind: text('kind').$type<CaughtError['kind']>(),
+        code: text('code'),
+        action: text('action'),
+        reason: text('reason'),
+        scrimId: uuid('scrim_id'),
+        matchId: uuid('match_id'),
+        gameNumber: integer('game_number'),
+        expectedRevision: integer('expected_revision'),
+        actualRevision: integer('actual_revision')
     },
     (table) => [
         index('web_request_errors_guild_time_idx').on(

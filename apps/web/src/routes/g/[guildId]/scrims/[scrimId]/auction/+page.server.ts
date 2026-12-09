@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
@@ -273,9 +274,11 @@ async function runAction(name: string, { request, params, locals, setHeaders }: 
     }
 }
 
-export const actions: Actions = Object.fromEntries(
+const pageActions: Actions = Object.fromEntries(
     Object.entries(previewActions).map(([name, preview]) => [
         name,
         (event: ActionEvent) => (isDemo(event.params.guildId) ? preview(event) : runAction(name, event))
     ])
 );
+
+export const actions: Actions = observeActions(pageActions);

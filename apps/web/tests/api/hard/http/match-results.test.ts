@@ -21,6 +21,41 @@ test('HTTP 경기: 공개 조회와 관리자 라인업 확정·실제 출전자
     );
     const reply = await f.action(f.path, 'upload', fields, f.participant.cookie);
     assertAction(reply, 200);
+    const stale = await f.action(
+        f.path,
+        'preview',
+        { ...slot, expectedGameNumber: '2', file: f.file(1_950_000) },
+        f.participant.cookie
+    );
+    assertAction(stale, 409);
+    const [logged] = await f.db
+        .select()
+        .from(schema.webRequestErrors)
+        .where(eq(schema.webRequestErrors.requestId, stale.response.headers.get('x-request-id')!));
+    assert.deepEqual(
+        [
+            logged!.action,
+            logged!.reason,
+            logged!.code,
+            logged!.guildId,
+            logged!.scrimId,
+            logged!.matchId,
+            logged!.gameNumber,
+            logged!.expectedRevision,
+            logged!.actualRevision
+        ],
+        [
+            'rofl_preview',
+            'REVISION_MISMATCH',
+            'CONFLICT',
+            HTTP_IDS.guild,
+            f.scrim.id,
+            (await f.matchRow()).id,
+            2,
+            Number(slot.expectedRevision),
+            (await f.matchRow()).revision
+        ]
+    );
     const games = await f.db.select().from(schema.games);
     assert.equal(games.length, 1);
     assert.equal(games[0]!.status, 'completed');

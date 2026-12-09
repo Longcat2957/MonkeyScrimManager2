@@ -306,7 +306,9 @@ export async function placeBracketTeam(
                 row.formationMethod === 'auction'
             );
             if (bracket.confirmed && !placement?.swapTeamId)
-                throw new DomainError('CONFLICT', '대진 확정을 해제한 뒤 배치를 변경해 주세요');
+                throw new DomainError('CONFLICT', '대진 확정을 해제한 뒤 배치를 변경해 주세요', undefined, {
+                    reason: 'BRACKET_LOCKED'
+                });
             if (!placement) throw new DomainError('INVALID_INPUT', '배치할 자리를 다시 골라 주세요');
             if (input.teamId && !bracket.teams.some((team) => team.id === input.teamId))
                 throw new DomainError('NOT_FOUND', '이 내전의 팀을 찾을 수 없어요');

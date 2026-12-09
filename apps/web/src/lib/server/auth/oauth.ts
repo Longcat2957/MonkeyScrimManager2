@@ -119,7 +119,12 @@ export function readOAuthTransaction(
     now = Date.now()
 ): OAuthTransaction {
     const invalid = () =>
-        new DomainError('INVALID_INPUT', '로그인 요청이 만료되었거나 올바르지 않아요. 다시 로그인해 주세요');
+        new DomainError(
+            'INVALID_INPUT',
+            '로그인 요청이 만료되었거나 올바르지 않아요. 다시 로그인해 주세요',
+            undefined,
+            { reason: 'OAUTH_TRANSACTION_INVALID' }
+        );
     if (!cookie || cookie.length > 4096 || !state) throw invalid();
     const [encoded, signature, extra] = cookie.split('.');
     if (
@@ -157,10 +162,14 @@ export function validateOAuthCallback(url: URL, config: OAuthConfig) {
         url.pathname !== callback.pathname ||
         (url.searchParams.has('iss') && url.searchParams.get('iss') !== 'https://discord.com')
     ) {
-        throw new DomainError('INVALID_INPUT', '올바르지 않은 로그인 응답이에요');
+        throw new DomainError('INVALID_INPUT', '올바르지 않은 로그인 응답이에요', undefined, {
+            reason: 'OAUTH_CALLBACK_INVALID'
+        });
     }
     if (url.searchParams.has('error'))
-        throw new DomainError('INVALID_INPUT', 'Discord 로그인이 취소되었어요');
+        throw new DomainError('INVALID_INPUT', 'Discord 로그인이 취소되었어요', undefined, {
+            reason: 'OAUTH_CANCELLED'
+        });
     const code = url.searchParams.get('code');
     if (
         !code ||
@@ -168,7 +177,9 @@ export function validateOAuthCallback(url: URL, config: OAuthConfig) {
         url.searchParams.getAll('code').length !== 1 ||
         url.searchParams.getAll('state').length !== 1
     ) {
-        throw new DomainError('INVALID_INPUT', '로그인 응답을 확인할 수 없어요');
+        throw new DomainError('INVALID_INPUT', '로그인 응답을 확인할 수 없어요', undefined, {
+            reason: 'OAUTH_CALLBACK_INVALID'
+        });
     }
     return code;
 }

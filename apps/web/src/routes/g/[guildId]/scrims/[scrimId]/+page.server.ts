@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail } from '@sveltejs/kit';
 import type { LolPosition } from '#lib/features/guild/types.ts';
@@ -427,7 +428,7 @@ async function runAction(name: string, { request, params, locals, setHeaders }: 
 }
 
 // 개발 샘플 ID만 메모리 저장소를 사용한다. 실제 요청은 같은 이름의 DB 업무 함수로 연결한다.
-export const actions: Actions = {
+const pageActions: Actions = {
     reopenFormation: reopenFormationAction,
     ...Object.fromEntries(
         Object.entries(previewActions).map(([name, preview]) => [
@@ -496,3 +497,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);

@@ -288,7 +288,12 @@ export async function confirmManualFormation(
                     )
                 )
             ) {
-                throw new DomainError('CONFLICT', '모든 팀의 다섯 포지션에 선발 참가자를 배치해 주세요');
+                throw new DomainError(
+                    'CONFLICT',
+                    '모든 팀의 다섯 포지션에 선발 참가자를 배치해 주세요',
+                    undefined,
+                    { reason: 'FORMATION_INCOMPLETE' }
+                );
             }
             await createBracketDraft(tx, row);
             const confirmation =

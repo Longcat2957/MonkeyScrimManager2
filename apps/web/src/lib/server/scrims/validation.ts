@@ -29,11 +29,19 @@ export function requireRevision(value: unknown): number {
 
 export function assertRevision(actual: number, expected: number): void {
     if (actual !== expected)
-        throw new DomainError('CONFLICT', '다른 사람이 먼저 변경했어요. 새로고침 후 다시 시도해 주세요');
+        throw new DomainError(
+            'CONFLICT',
+            '다른 사람이 먼저 변경했어요. 새로고침 후 다시 시도해 주세요',
+            undefined,
+            { reason: 'REVISION_MISMATCH', expectedRevision: expected, actualRevision: actual }
+        );
 }
 
 export function requireRecruitment(status: ScrimStatus): void {
-    if (status !== 'recruit') throw new DomainError('CONFLICT', '모집이 마감되어 변경할 수 없어요');
+    if (status !== 'recruit')
+        throw new DomainError('CONFLICT', '모집이 마감되어 변경할 수 없어요', undefined, {
+            reason: 'RECRUITMENT_CLOSED'
+        });
 }
 
 /** 폼 날짜를 실제 달력과 대조한 다음 한국 시각을 UTC로 바꾼다. */

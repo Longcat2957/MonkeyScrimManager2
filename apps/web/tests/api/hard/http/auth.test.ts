@@ -1,3 +1,4 @@
+import { webRequestErrors } from '../../../../src/lib/server/db/schema.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
@@ -147,6 +148,15 @@ test('HTTP: 쿠키 없는 OAuth 콜백은 외부 요청과 세션 생성 전에 
     const f = await createHttpFixture(t);
     const response = await f.request('/auth/discord/callback?code=fixture-code&state=invalid');
     assert.equal(response.status, 400);
+    const [row] = await f.db
+        .select()
+        .from(webRequestErrors)
+        .where(eq(webRequestErrors.requestId, response.headers.get('x-request-id')!));
+    assert.deepEqual(
+        [row!.code, row!.reason, row!.guildId],
+        ['INVALID_INPUT', 'OAUTH_TRANSACTION_INVALID', null]
+    );
+    assert.ok(!JSON.stringify(row).includes('fixture-code') && !f.logsContain('fixture-code'));
     assert.equal((await f.db.select().from(sessions)).length, 0);
     assert.equal(
         f.upstreamCalls.some((path) => path.includes('oauth2/token')),

@@ -194,7 +194,8 @@ docker compose logs --no-log-prefix web \
 | `kind` | `page`·`data`·`action`·`api`·`internal`·`unmatched` |
 | `method` | 허용된 HTTP method |
 | `status` | 응답 상태 |
-| `code` | 허용된 업무·운영 오류 코드. 성공은 `null` |
+| `code` | 허용된 업무·운영 오류 코드. 부분 실패를 복구한 200 응답에도 운영 코드가 남을 수 있다 |
+| `action` / `reason` | 요청 오류에서 서버가 확인한 작업명·세부 사유. 예를 들어 경매 낙찰 시 포인트가 부족하면 `award`와 `AUCTION_POINTS_EXCEEDED`가 기록된다. 길드 관리자의 오류 상세와 요청 ID로 연결한다 |
 | `durationMs` | 서버가 응답 객체를 만들 때까지의 전체 시간 |
 | `phases.sessionMs` | 세션 검증 |
 | `phases.accessMs` | 길드 접근 확인 |

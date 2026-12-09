@@ -1,3 +1,4 @@
+import { noteRequestAction } from '../operations/context.ts';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { formationReturnAction } from '../../features/scrims/formation.ts';
 import type { FormationMethod, ScrimNextAction, ScrimRevertAction } from '../../features/scrims/types.ts';
@@ -116,7 +117,10 @@ export async function advanceScrim(
     input: RevisionInput & { key: string; blueTeamIds?: Record<string, string> },
     access?: ScrimAccessDependencies
 ) {
-    if (input.key === 'close') return closeRecruitment(db, actor, guildId, scrimId, input, access);
+    if (input.key === 'close') {
+        noteRequestAction('closeRecruitment');
+        return closeRecruitment(db, actor, guildId, scrimId, input, access);
+    }
     return mutateScrim(
         db,
         actor,

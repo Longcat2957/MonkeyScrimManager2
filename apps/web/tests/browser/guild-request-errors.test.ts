@@ -22,13 +22,17 @@ test('오류 로그는 실제 요청 ID를 복사하고 페이지 이동과 조�
     const id = forbidden.headers.get('x-request-id')!;
     const older = new Date(Date.now() - 60_000);
     await f.db.insert(webRequestErrors).values(
-        Array.from({ length: 20 }, () => ({
+        Array.from({ length: 20 }, (_, i) => ({
             requestId: randomUUID(),
-            occurredAt: older,
+            occurredAt: new Date(older.getTime() - i),
+            ...(i === 0 ? { action: 'award', code: 'CONFLICT', reason: 'AUCTION_POINTS_EXCEEDED' } : {}),
             guildId: HTTP_IDS.guild,
             method: 'POST',
-            status: 503,
-            route: '/g/[guildId]/scrims/[scrimId]/auction/live'
+            status: i === 0 ? 409 : 503,
+            route:
+                i === 0
+                    ? '/g/[guildId]/scrims/[scrimId]/auction'
+                    : '/g/[guildId]/scrims/[scrimId]/auction/live'
         }))
     );
 
@@ -44,6 +48,18 @@ test('오류 로그는 실제 요청 ID를 복사하고 페이지 이동과 조�
         await first.waitFor();
         assert.equal(await panel.locator('summary').count(), 20);
         assert.match(await first.innerText(), /HTTP 403/);
+        const award = panel.locator('summary').nth(1);
+        assert.match(await award.innerText(), /경매 낙찰 · 남은 경매 포인트 초과/);
+        await award.press('Enter');
+        await panel.getByText('CONFLICT / AUCTION_POINTS_EXCEEDED', { exact: true }).waitFor();
+        await assertNoOverflow(page, '경매 오류 상세 ' + width);
+        await award.press('Enter');
+        const legacy = panel.locator('details').nth(2);
+        assert.match(await legacy.locator('summary').innerText(), /HTTP 503/);
+        assert.match(await legacy.locator('summary').innerText(), /auction\/live/);
+        await legacy.locator('summary').press('Enter');
+        await legacy.getByRole('button', { name: '요청 ID 복사' }).waitFor();
+        await legacy.locator('summary').press('Enter');
         await first.press('Enter');
         await panel.getByText(id, { exact: true }).waitFor();
         const copy = panel.getByRole('button', { name: '요청 ID 복사' });

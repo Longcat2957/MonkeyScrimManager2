@@ -36,8 +36,8 @@ import { latestDataDragonVersion } from '#lib/server/guild/ranking.ts';
 import { RoflError } from '#lib/server/rofl/format.ts';
 import { readRoflForm } from '#lib/server/rofl/processing.ts';
 import { uploadAdmission, uploadLimits } from '#lib/server/rofl/processing-runtime.ts';
-import { noteRequestError, OperationLimitError } from '#lib/server/operations/errors.ts';
-import { noteOperationIssue } from '#lib/server/operations/context.ts';
+import { noteFinalError, OperationLimitError } from '#lib/server/operations/errors.ts';
+import { noteRequestAction, noteResponseFailure, observeActions } from '#lib/server/operations/context.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 // 실제 경기 파일은 수십 MB 안쪽이다. 이보다 크면 읽기 전에 거절한다.
@@ -177,6 +177,7 @@ async function previewResponse(preview: RoflPreview) {
 }
 
 async function processRofl({ request, params, locals, setHeaders }: ActionEvent, previewOnly: boolean) {
+    noteRequestAction(previewOnly ? 'rofl_preview' : 'rofl_upload');
     let release: (() => void) | undefined;
     try {
         const demo = dev && Boolean(findMockGuild(params.guildId));
@@ -185,11 +186,11 @@ async function processRofl({ request, params, locals, setHeaders }: ActionEvent,
         const data = await readRoflForm(request, uploadLimits.bodyMs);
         const file = data.get('file');
         if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.rofl')) {
-            noteOperationIssue('INVALID_INPUT');
+            noteResponseFailure({ status: 400, code: 'INVALID_INPUT' });
             return fail(400, { message: 'ROFL 파일을 골라 주세요' });
         }
         if (file.size > MAX_ROFL_BYTES) {
-            noteOperationIssue('ROFL_BODY_TOO_LARGE');
+            noteResponseFailure({ status: 413, code: 'ROFL_BODY_TOO_LARGE' });
             return fail(413, { message: '파일이 너무 커요' });
         }
         const previewDigest = String(data.get('previewDigest') ?? '');
@@ -237,11 +238,18 @@ async function processRofl({ request, params, locals, setHeaders }: ActionEvent,
             deps
         );
     } catch (cause) {
-        noteRequestError(cause);
         if (cause instanceof OperationLimitError && [408, 413, 429].includes(cause.status))
             setHeaders({ Connection: 'close' });
-        if (cause instanceof RoflError) return fail(422, { message: '읽을 수 없는 ROFL 파일이에요' });
+        if (cause instanceof RoflError) {
+            noteResponseFailure({
+                status: 422,
+                code: 'INVALID_INPUT',
+                detail: { reason: 'ROFL_INVALID_FILE' }
+            });
+            return fail(422, { message: '읽을 수 없는 ROFL 파일이에요' });
+        }
         if (cause instanceof RiotError) {
+            noteFinalError(cause);
             if (cause.retryAfterSeconds) setHeaders({ 'Retry-After': String(cause.retryAfterSeconds) });
             return fail(cause.status, {
                 message: 'Riot 계정 정보를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요'
@@ -253,7 +261,7 @@ async function processRofl({ request, params, locals, setHeaders }: ActionEvent,
     }
 }
 
-export const actions: Actions = {
+const pageActions: Actions = {
     confirmLineup: (event) => changeLineup('confirmLineup', event),
     releaseLineup: (event) => changeLineup('releaseLineup', event),
     revertResult: (event) => changeLineup('revertResult', event),
@@ -281,3 +289,5 @@ export const actions: Actions = {
     preview: (event) => processRofl(event, true),
     upload: (event) => processRofl(event, false)
 };
+
+export const actions: Actions = observeActions(pageActions);

@@ -1,3 +1,5 @@
+import type { ErrorReason } from '../../features/guild/request-errors.ts';
+import { noteRequestTarget } from '../operations/context.ts';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Actor } from '../auth/types.ts';
 import type { Database, Transaction } from '../db/types.ts';
@@ -16,8 +18,8 @@ import { lockMmrSeason } from '../mmr/service.ts';
 import { assertRevision, requireRevision, requireUuid } from '../scrims/validation.ts';
 import { bumpRevision } from '../scrims/service.ts';
 
-export function conflict(message: string): never {
-    throw new DomainError('CONFLICT', message);
+export function conflict(message: string, reason?: ErrorReason): never {
+    throw new DomainError('CONFLICT', message, undefined, reason ? { reason } : undefined);
 }
 
 export function requireGameNumber(value: unknown): number {
@@ -36,6 +38,7 @@ export async function findMatch(db: Database | Transaction, guildId: string, mat
         .where(and(eq(matches.id, matchId), eq(scrims.guildId, guildId)))
         .limit(1);
     if (!row) throw new DomainError('NOT_FOUND', '이 서버의 경기를 찾을 수 없어요');
+    noteRequestTarget(row.scrim.guildId, row.scrim.id, row.match.id);
     return row;
 }
 
@@ -97,7 +100,7 @@ export async function requireCurrentSlot(
         input.nextGameNumber !== (await nextGameNumber(tx, context.match.id)) ||
         input.nextGameNumber > context.match.bestOf
     )
-        conflict('다음 게임 번호가 변경됐어요. 새로고침 후 다시 시도해 주세요');
+        conflict('다음 게임 번호가 변경됐어요. 새로고침 후 다시 시도해 주세요', 'NEXT_SET_CHANGED');
 }
 
 export async function readLineup(db: Database | Transaction, matchId: string) {

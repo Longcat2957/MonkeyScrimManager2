@@ -1,3 +1,4 @@
+import { noteGameNumber } from '../operations/context.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { RoflPreview } from '../../features/matches/rofl-preview.ts';
@@ -67,7 +68,8 @@ async function requireUploader(
     input: Pick<MatchRoflInput, 'lineupId' | 'nextGameNumber'>
 ) {
     const lineup = await readLineup(db, matchId);
-    if (!lineup || lineup.id !== input.lineupId) conflict('업로드 대상 라인업이 변경됐어요');
+    if (!lineup || lineup.id !== input.lineupId)
+        conflict('업로드 대상 라인업이 변경됐어요', 'LINEUP_CHANGED');
     if (!isAdmin) {
         const ids = lineup.players.map((player) => player.participantId);
         const [participant] = ids.length
@@ -113,7 +115,7 @@ async function existingImport(
             receipt.lineupId !== input.lineupId ||
             game.roflMetadataId !== metadata.id
         )
-            conflict('이미 등록된 ROFL은 같은 경기와 확정 라인업에서만 복구할 수 있어요');
+            conflict('이미 등록된 ROFL은 같은 경기와 확정 라인업에서만 복구할 수 있어요', 'ROFL_REGISTERED');
         return { metadata, receipt, game };
     });
     const replay = receipts.find(
@@ -126,7 +128,7 @@ async function existingImport(
     );
     if (replay) return { kind: 'replay', result: { order: replay.game.gameNumber, gameId: replay.game.id } };
     if (receipts.some(({ receipt, game }) => receipt.cancelledAt === null || game.status !== 'cancelled'))
-        conflict('이미 등록된 ROFL이에요. 현재 결과를 먼저 확인해 주세요');
+        conflict('이미 등록된 ROFL이에요. 현재 결과를 먼저 확인해 주세요', 'ROFL_REGISTERED');
     // 복구 가능 여부는 경기 잠금 뒤 최신 revision·다음 슬롯을 다시 검사한다.
     return { kind: 'cancelled', source: receipts[0]! };
 }
@@ -324,10 +326,10 @@ function freshCandidate(
         if (!assigned) conflict('이 서버에서 다른 사용자에게 연결된 계정이 ROFL에 포함되어 있어요');
         const position = identity.find((row) => row.participantIndex === player.participantIndex)?.position;
         if (position && position !== assigned.position)
-            conflict('ROFL의 실제 포지션과 확정한 출전 포지션이 일치하지 않아요');
+            conflict('ROFL의 실제 포지션과 확정한 출전 포지션이 일치하지 않아요', 'ROFL_POSITION_MISMATCH');
         const replayTeam = player.replayTeamId!;
         if (teamLinks.has(replayTeam) && teamLinks.get(replayTeam) !== assigned.teamId)
-            conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요');
+            conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요', 'ROFL_TEAM_MISMATCH');
         teamLinks.set(replayTeam, assigned.teamId);
     }
     if (!teamLinks.size)
@@ -338,7 +340,7 @@ function freshCandidate(
         teamLinks.set(otherTeam.teamId, known[1] === match.teamAId ? match.teamBId : match.teamAId);
     }
     if (teamLinks.size !== 2 || new Set(teamLinks.values()).size !== 2)
-        conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요');
+        conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요', 'ROFL_TEAM_MISMATCH');
     const linked = prepared.rows.participantData.map((player) => {
         const account = accounts.find((row) => row.index === player.participantIndex)!;
         const position = identity.find((row) => row.participantIndex === player.participantIndex)?.position;
@@ -534,7 +536,7 @@ function winnerSideFor(
         blueTeam === redTeam ||
         (winnerReplayTeamId !== blueTeam && winnerReplayTeamId !== redTeam)
     )
-        conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요');
+        conflict('ROFL의 양 팀 구성과 확정한 출전 팀이 일치하지 않아요', 'ROFL_TEAM_MISMATCH');
     return winnerReplayTeamId === blueTeam ? ('blue' as const) : ('red' as const);
 }
 
@@ -750,7 +752,8 @@ async function prepareFreshImport(
             dependencies.roflProcessing
         ));
     } catch (error) {
-        if (error instanceof RoflError) throw new DomainError('INVALID_INPUT', error.message);
+        if (error instanceof RoflError)
+            throw new DomainError('INVALID_INPUT', error.message, undefined, { reason: 'ROFL_INVALID_FILE' });
         throw error;
     }
     validateProjection(prepared);
@@ -788,7 +791,7 @@ async function processMatchRofl(
 ): Promise<MatchResult | RoflPreview> {
     const user = requireUser(actor);
     requireRevision(input.expectedRevision);
-    requireGameNumber(input.nextGameNumber);
+    noteGameNumber(requireGameNumber(input.nextGameNumber));
     requireUuid(input.lineupId, '라인업');
     if (!['a', 'b'].includes(input.blueTeamSlot))
         throw new DomainError('INVALID_INPUT', '이번 게임의 블루 팀을 선택해 주세요');
@@ -806,7 +809,8 @@ async function processMatchRofl(
     const fileSha256 = createHash('sha256').update(input.bytes).digest('hex');
     const existing = await existingImport(db, matchId, input, fileSha256);
     const replayResult = (result: MatchResult) => {
-        if (mode === 'preview') conflict('이미 등록된 ROFL이에요. 현재 결과를 먼저 확인해 주세요');
+        if (mode === 'preview')
+            conflict('이미 등록된 ROFL이에요. 현재 결과를 먼저 확인해 주세요', 'ROFL_REGISTERED');
         return result;
     };
     if (existing?.kind === 'replay') return replayResult(existing.result);
@@ -839,7 +843,7 @@ async function processMatchRofl(
                         .from(matchRoflImports)
                         .where(eq(matchRoflImports.resultFingerprint, fingerprint))
                         .limit(1);
-                    if (duplicate) conflict('같은 게임의 결과가 이미 등록되어 있어요');
+                    if (duplicate) conflict('같은 게임의 결과가 이미 등록되어 있어요', 'ROFL_REGISTERED');
                     candidate = freshCandidate(
                         prepared,
                         identity,
@@ -854,7 +858,7 @@ async function processMatchRofl(
                     const preview = previewResult(context, input, fileSha256, candidate);
                     if (mode === 'preview') return preview;
                     if (preview.digest !== input.previewDigest)
-                        conflict('등록값이 변경됐어요. 미리보기를 다시 확인해 주세요');
+                        conflict('등록값이 변경됐어요. 미리보기를 다시 확인해 주세요', 'PREVIEW_CHANGED');
                 }
                 if (fresh && !replay) {
                     await persistReplayAccounts(tx, guildId, user, candidate.players, fresh.resolved);

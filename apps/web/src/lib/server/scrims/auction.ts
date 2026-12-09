@@ -367,7 +367,12 @@ function remainingPoints(state: State, teamId: string): number {
 function currentLot(state: MutableState, lotId: string) {
     requireUuid(lotId, '현재 후보');
     if (!state.open || state.open.id !== lotId)
-        throw new DomainError('CONFLICT', '현재 후보가 바뀌었어요. 새로고침 후 다시 시도해 주세요');
+        throw new DomainError(
+            'CONFLICT',
+            '현재 후보가 바뀌었어요. 새로고침 후 다시 시도해 주세요',
+            undefined,
+            { reason: 'AUCTION_CANDIDATE_CHANGED' }
+        );
     return state.open;
 }
 
@@ -537,7 +542,9 @@ async function acquire(
         (team.captainId ? 1 : 0) + state.active.filter((entry) => entry.teamId === team.id).length;
     if (memberCount >= TEAM_SIZE) throw new DomainError('CONFLICT', '이 팀은 정원이 찼어요');
     if (price !== null && price > remainingPoints(state, team.id))
-        throw new DomainError('CONFLICT', '남은 포인트보다 높게 낙찰할 수 없어요');
+        throw new DomainError('CONFLICT', '남은 포인트보다 높게 낙찰할 수 없어요', undefined, {
+            reason: 'AUCTION_POINTS_EXCEEDED'
+        });
     if (!team.captainId) throw new DomainError('CONFLICT', '팀장이 없는 팀에는 배정할 수 없어요');
     const [acquisition] = await tx
         .insert(auctionAcquisitions)

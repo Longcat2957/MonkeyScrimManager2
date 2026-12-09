@@ -1,3 +1,4 @@
+import { noteResponseFailure } from '#lib/server/operations/context.ts';
 import { error, json } from '@sveltejs/kit';
 import { dev } from '$app/env';
 import { findMockGuild, mockUser } from '#lib/mocks/session.ts';
@@ -11,6 +12,11 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
     const position = url.searchParams.get('position') as LolPosition;
     const offset = Number(url.searchParams.get('offset'));
     if (!POSITION_KEYS.includes(position) || !Number.isInteger(offset) || offset < 0 || offset > 1_000_000) {
+        noteResponseFailure({
+            status: 400,
+            code: 'INVALID_INPUT',
+            detail: { reason: 'RANKING_FILTER_INVALID' }
+        });
         error(400, '포지션 또는 시작 위치가 올바르지 않습니다.');
     }
     try {

@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
@@ -75,7 +76,7 @@ function readBlueTeamIds(data: FormData): Record<string, string> {
     );
 }
 
-export const actions: Actions = {
+const pageActions: Actions = {
     reopenFormation: reopenFormationAction,
     place: async ({ request, params, locals, setHeaders }) => {
         const data = await request.formData();
@@ -192,3 +193,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);

@@ -59,6 +59,14 @@ const sampleTime = Date.now();
 const requestErrors = Array.from({ length: 24 }, (_, index) => {
     const [method, route, status, kind] = requestErrorSamples[index % requestErrorSamples.length]!;
     return {
+        action: index === 1 ? 'award' : null,
+        code: index === 1 ? 'CONFLICT' : null,
+        reason: index === 1 ? 'AUCTION_POINTS_EXCEEDED' : null,
+        scrimId: null,
+        matchId: null,
+        gameNumber: null,
+        expectedRevision: null,
+        actualRevision: null,
         requestId: crypto.randomUUID(),
         occurredAt: new Date(sampleTime - (4 + index * 37) * 60_000),
         method,

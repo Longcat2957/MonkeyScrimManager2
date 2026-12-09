@@ -1,3 +1,4 @@
+import type { errorSnapshot, RequestDiagnostics } from '#lib/server/operations/context.ts';
 // SvelteKit 공통 타입 확장: https://svelte.dev/docs/kit/types#app.d.ts
 import type { CaughtError } from '@sveltejs/kit/hooks';
 import type { GuildContext, GuildSummary, SessionUser } from '#lib/features/guild/types.ts';
@@ -10,8 +11,13 @@ declare global {
         interface Locals {
             requestId: string;
             verifiedGuildId?: string;
+            diagnostics?: RequestDiagnostics;
             // null은 handle이 응답을 기다리는 동안, undefined는 그 경계 밖을 뜻한다.
-            pendingRequestError?: { status: number; kind: CaughtError['kind'] } | null;
+            pendingRequestError?: {
+                status: number;
+                kind: CaughtError['kind'];
+                info: ReturnType<typeof errorSnapshot>;
+            } | null;
             actor: Actor | null;
             user: SessionUser | null;
             session: AuthSession | null;

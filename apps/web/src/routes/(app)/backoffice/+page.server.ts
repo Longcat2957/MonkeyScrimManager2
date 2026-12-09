@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { error, redirect } from '@sveltejs/kit';
 import { dev } from '$app/env';
 import { listMockServiceAdmins, setMockServiceAdmin } from '#lib/mocks/backoffice.ts';
@@ -44,7 +45,7 @@ export const load: PageServerLoad = async ({ parent, depends, locals, url }) => 
     }
 };
 
-export const actions: Actions = {
+const pageActions: Actions = {
     setServiceAdmin: async ({ request, locals, url, setHeaders }) => {
         try {
             const data = await request.formData();
@@ -63,3 +64,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);

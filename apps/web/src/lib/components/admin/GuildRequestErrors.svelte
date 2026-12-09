@@ -1,4 +1,9 @@
 <script lang="ts">
+    import {
+        diagnosticLabel,
+        errorActionLabels,
+        errorDescription
+    } from '#lib/features/guild/request-errors.ts';
     import Button from '#lib/components/common/Button.svelte';
     import SectionState from '#lib/components/common/SectionState.svelte';
     import StatusTag from '#lib/components/common/StatusTag.svelte';
@@ -36,6 +41,9 @@
 {:else}
     <ol role="list" class="divide-y divide-line">
         {#each entries as entry (entry.requestId)}
+            {@const request = entry.method + ' ' + (entry.route ?? '알 수 없는 경로')}
+            {@const action = diagnosticLabel(errorActionLabels, entry.action)}
+            {@const description = errorDescription(entry.reason, entry.code)}
             <li>
                 <details>
                     <summary class="cursor-pointer px-4 py-3 text-sm hover:bg-surface-hover">
@@ -44,7 +52,7 @@
                             text={`HTTP ${entry.status}`}
                         />
                         <span class="ml-1 font-semibold wrap-anywhere"
-                            >{entry.method} {entry.route ?? '알 수 없는 경로'}</span
+                            >{action ?? request}{description ? ' · ' + description : ''}</span
                         >
                         <time
                             class="mt-1 block text-xs text-muted tabular-nums"
@@ -54,6 +62,20 @@
                         </time>
                     </summary>
                     <div class="grid gap-2 bg-surface-2 px-4 py-3 text-ui">
+                        {#if action}<p class="wrap-anywhere">{request}</p>{/if}
+                        {#if entry.scrimId}<p class="wrap-anywhere">
+                                내전 ID <code>{entry.scrimId}</code>
+                            </p>{/if}
+                        {#if entry.matchId}<p class="wrap-anywhere">
+                                경기 ID <code>{entry.matchId}</code>
+                            </p>{/if}
+                        {#if entry.gameNumber !== null}<p>요청 세트 {entry.gameNumber}</p>{/if}
+                        {#if entry.expectedRevision !== null && entry.actualRevision !== null}
+                            <p>요청 버전 {entry.expectedRevision} / 서버 버전 {entry.actualRevision}</p>
+                        {/if}
+                        {#if entry.code}<p class="wrap-anywhere">
+                                오류 코드 <code>{entry.code}{entry.reason ? ' / ' + entry.reason : ''}</code>
+                            </p>{/if}
                         {#if entry.kind}<p>{kinds[entry.kind]}</p>{/if}
                         <div class="flex flex-wrap items-center gap-2">
                             <span class="text-muted">요청 ID</span>

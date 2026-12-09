@@ -1,7 +1,15 @@
+import { isHttpError, isRedirect } from '@sveltejs/kit';
 import { DomainError } from '../errors.ts';
 import { DiscordError } from '../discord/client.ts';
 import { RiotError } from '../riot/errors.ts';
-import { currentOperationCode, noteOperationIssue, type OperationCode } from './context.ts';
+import {
+    currentOperationCode,
+    noteOperationIssue,
+    noteResponseFailure,
+    statusCode,
+    type ResponseFailure,
+    type OperationCode
+} from './context.ts';
 
 export class OperationLimitError extends Error {
     readonly code: Extract<OperationCode, `DB_${string}` | `ROFL_${string}`>;
@@ -71,11 +79,33 @@ export function operationalFailure(cause: unknown): unknown {
     return cause;
 }
 
-export function noteRequestError(cause: unknown) {
+export function classifyFailure(cause: unknown): ResponseFailure {
     const normalized = operationalFailure(cause);
-    if (normalized instanceof DomainError || normalized instanceof OperationLimitError)
-        noteOperationIssue(normalized.code);
-    else if (normalized instanceof DiscordError) noteOperationIssue('DISCORD_UNAVAILABLE');
-    else if (normalized instanceof RiotError) noteOperationIssue('RIOT_UNAVAILABLE');
-    else noteOperationIssue('INTERNAL_ERROR');
+    if (normalized instanceof DomainError)
+        return { status: normalized.status, code: normalized.code, detail: normalized.detail };
+    if (normalized instanceof OperationLimitError)
+        return { status: normalized.status, code: normalized.code };
+    if (normalized instanceof DiscordError)
+        return {
+            status: normalized.status,
+            code: 'DISCORD_UNAVAILABLE',
+            detail:
+                normalized.status === 504
+                    ? { reason: 'TIMEOUT' }
+                    : normalized.status === 429
+                      ? { reason: 'RATE_LIMITED' }
+                      : undefined
+        };
+    if (normalized instanceof RiotError)
+        return { status: normalized.status, code: 'RIOT_UNAVAILABLE', detail: { reason: normalized.code } };
+    if (isHttpError(normalized)) return { status: normalized.status, code: statusCode(normalized.status) };
+    return { status: 500, code: 'INTERNAL_ERROR' };
+}
+
+export function noteRequestError(cause: unknown) {
+    noteOperationIssue(classifyFailure(cause).code);
+}
+
+export function noteFinalError(cause: unknown) {
+    if (!isRedirect(cause)) noteResponseFailure(classifyFailure(cause));
 }

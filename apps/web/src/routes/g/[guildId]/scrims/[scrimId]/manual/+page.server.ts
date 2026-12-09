@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail, redirect } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
@@ -56,7 +57,7 @@ function failWith(failure: MockFailure | null) {
     return failure ? fail(failure.status, { message: failure.message }) : undefined;
 }
 
-export const actions: Actions = {
+const pageActions: Actions = {
     move: async ({ request, params, locals, setHeaders }) => {
         const data = await request.formData();
         const slot = String(data.get('slot') ?? '');
@@ -125,3 +126,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);

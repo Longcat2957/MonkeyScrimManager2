@@ -108,7 +108,14 @@ test('길드 오류 로그는 두 서버 훅에서 요청당 한 건만 저장�
     assert.match(await other.text(), /최근 30일간 기록된 요청 오류가 없어요/);
     const oldId = randomUUID();
     const old = { ...forbidden, requestId: oldId, occurredAt: expiredAt };
-    const responseOnly = { ...old, guildId: null, kind: null, status: 400 };
+    const responseOnly = {
+        ...old,
+        guildId: null,
+        kind: null,
+        status: 400,
+        code: 'INVALID_INPUT',
+        reason: 'INVALID_ARGUMENT'
+    };
     await storeRequestError(f.db, responseOnly);
     await storeRequestError(f.db, old);
     await storeRequestError(f.db, responseOnly);
@@ -116,6 +123,21 @@ test('길드 오류 로그는 두 서버 훅에서 요청당 한 건만 저장�
         await f.db.select().from(webRequestErrors).where(eq(webRequestErrors.requestId, oldId)),
         [old]
     );
+    for (const kitFirst of [false, true]) {
+        const requestId = randomUUID();
+        const generic = { ...old, requestId, status: 503, code: 'SERVICE_UNAVAILABLE' };
+        const specific = { ...generic, kind: null, code: 'DB_LOCK_UNAVAILABLE' };
+        const ordered = kitFirst ? [generic, specific] : [specific, generic];
+        for (const observation of ordered) await storeRequestError(f.db, observation);
+        const [stored] = await f.db
+            .select()
+            .from(webRequestErrors)
+            .where(eq(webRequestErrors.requestId, requestId));
+        assert.deepEqual(
+            [stored?.kind, stored?.status, stored?.code],
+            [old.kind, 503, 'DB_LOCK_UNAVAILABLE']
+        );
+    }
     const html = await (await f.request(tab, { headers: managerHeaders })).text();
     assert.ok(html.includes(forbidden.requestId));
     for (const hidden of [secret, oldId, unverified.requestId]) assert.ok(!html.includes(hidden));

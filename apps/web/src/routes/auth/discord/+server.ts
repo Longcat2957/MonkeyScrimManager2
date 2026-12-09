@@ -1,4 +1,5 @@
-import { error, redirect } from '@sveltejs/kit';
+import { routeError } from '#lib/server/http.ts';
+import { redirect } from '@sveltejs/kit';
 import { getOAuthConfig } from '#lib/server/auth/config.ts';
 import { OAUTH_COOKIE, authCookieOptions } from '#lib/server/auth/cookies.ts';
 import { beginDiscordLogin, OAUTH_LIFETIME_SECONDS } from '#lib/server/auth/oauth.ts';
@@ -15,7 +16,7 @@ export const GET: RequestHandler = ({ url, cookies, setHeaders }) => {
         }
         login = beginDiscordLogin(config, url.searchParams.get('returnTo'));
     } catch (cause) {
-        if (cause instanceof DomainError) error(cause.status, cause.message);
+        if (cause instanceof DomainError) routeError(cause);
         throw cause;
     }
     cookies.set(OAUTH_COOKIE, login.cookie, { ...authCookieOptions, maxAge: OAUTH_LIFETIME_SECONDS });

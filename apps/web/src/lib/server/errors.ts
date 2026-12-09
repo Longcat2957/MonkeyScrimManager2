@@ -1,3 +1,7 @@
+import type { ErrorReason } from '../features/guild/request-errors.ts';
+
+export type FailureDetail = { reason: ErrorReason; expectedRevision?: number; actualRevision?: number };
+
 const statuses = {
     INVALID_INPUT: 400,
     UNAUTHENTICATED: 401,
@@ -16,11 +20,14 @@ export class DomainError extends Error {
     readonly status: (typeof statuses)[DomainErrorCode];
     readonly errors?: FieldErrors;
 
-    constructor(code: DomainErrorCode, message: string, errors?: FieldErrors) {
+    readonly detail?: FailureDetail;
+
+    constructor(code: DomainErrorCode, message: string, errors?: FieldErrors, detail?: FailureDetail) {
         super(message);
         this.name = 'DomainError';
         this.code = code;
         this.status = statuses[code];
         this.errors = errors;
+        this.detail = detail;
     }
 }

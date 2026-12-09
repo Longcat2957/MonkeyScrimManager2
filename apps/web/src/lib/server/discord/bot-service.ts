@@ -1,4 +1,4 @@
-import { noteVerifiedGuild } from '../operations/context.ts';
+import { noteRequestAction, noteVerifiedGuild } from '../operations/context.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -249,6 +249,13 @@ export async function mutateBotRegistration(
     const actor = botActor(input.actorId);
     if (!['create', 'update', 'withdraw', 'standby'].includes(input.action))
         throw new DomainError('INVALID_INPUT', '신청 동작이 올바르지 않아요');
+    const actions = {
+        create: 'botRegister',
+        update: 'botUpdate',
+        withdraw: 'botWithdraw',
+        standby: 'botStandby'
+    } as const;
+    noteRequestAction(actions[input.action]);
     if (input.action === 'standby') {
         if (typeof input.availableAt !== 'string' || typeof input.expectedScheduledAt !== 'string')
             throw new DomainError(

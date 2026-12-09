@@ -1,3 +1,4 @@
+import { observeActions } from '#lib/server/operations/context.ts';
 import { dev } from '$app/env';
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { PrivacyPreferences } from '#lib/features/me/privacy.ts';
@@ -57,7 +58,7 @@ function flag(data: FormData, key: string) {
     return raw === 'true';
 }
 
-export const actions: Actions = {
+const pageActions: Actions = {
     champions: async ({ request, url, locals, setHeaders }) => {
         setHeaders({ 'Cache-Control': 'no-store' });
         let values: ChampionPreferenceInput | undefined;
@@ -131,3 +132,5 @@ export const actions: Actions = {
         }
     }
 };
+
+export const actions: Actions = observeActions(pageActions);
