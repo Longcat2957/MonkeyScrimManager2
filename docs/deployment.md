@@ -138,7 +138,7 @@ CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP
 
 GHCR 빌드 태그는 `<서비스>-<빌드 입력 SHA256>`이다. 기존 태그가 있으면 재사용한다. CI는 검사 통과 후 같은 manifest에 커밋 SHA 태그와 `<서비스>-verified-<CI 입력 SHA256>` 태그를 붙인다. [CI 입력 태그](../deploy/ci-input-tag.rb)는 CI 경로 필터를 적용한 뒤 Git 파일 경로·모드·객체 ID로 계산한다. CD는 dev 이력에 속한 main 커밋에서 같은 검증 태그를 계산해 이미지를 받고, 서비스별 빌드 입력 라벨까지 대조한 후 `MSM2_WEB_IMAGE`, `MSM2_BOT_IMAGE`, `MSM2_MIGRATE_IMAGE`에 각각 digest를 기록한다. 이미지의 OCI revision은 해당 이미지를 처음 빌드한 커밋이다. 운영 중인 digest와 롤백에 필요한 이미지는 GHCR에 보관한다.
 
-로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다. 운영과 같은 Caddy 이미지·`application.caddy`·배포 스크립트로 첫 배포, 웹 전환, 새 웹 healthcheck 실패, 롤백, 중단된 전환의 복구, 남은 비활성 색상 정리, unhealthy 활성 웹 교체를 실행하며 그동안 Caddy로 보낸 요청의 실패가 0건이고 전환 후 구 버전 응답이 없는지, 전환 전에 시작한 긴 요청이 구 버전으로 끝나는지, 직전 릴리스의 해시 자산이 남고 그 이전 자산은 정리되는지 확인한다.
+로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다. 운영과 같은 Caddy 이미지·`application.caddy`·배포 스크립트로 첫 배포, 웹 전환, 새 웹 healthcheck 실패, 롤백, 중단된 전환의 복구, 남은 비활성 색상 정리, unhealthy 활성 웹 교체를 실행하며 그동안 Caddy로 보낸 요청의 실패가 0건이고 전환 후 구 버전 응답이 없는지, 전환 전에 시작한 긴 요청이 구 버전으로 끝나는지, 직전 릴리스의 해시 자산을 계속 받을 수 있는지 확인한다. 이전 배치에서의 업그레이드, 상태 저장 직전 공개 HTML, 저장 직후 중단, 활성 컨테이너 삭제 후 롤백도 검사한다.
 
 ## main 배포
 
@@ -151,7 +151,7 @@ Discord 앱은 멤버 동기화에 필요한 **Server Members Intent**를 활성
 1. Compose·Caddy 설정과 [deploy.sh](../deploy/deploy.sh)를 임시 디렉터리로 전송한다.
 2. Actions의 `GITHUB_TOKEN`으로 GHCR에 로그인해 세 서비스 이미지를 받는다. 하나라도 누락되거나 빌드 입력이 다르면 운영 설정 변경 전에 중단한다.
 3. `/var/backups/monkeybot/release-<UTC시각>-…`에 기존 Compose·프록시 설정과 `msm2_main` custom dump·SHA256을 보관한다. 백업 검사가 실패하면 배포를 중단한다.
-4. `.env`의 활성 웹 색상으로 `caddy/web-active`를 만들고 Caddy·Prometheus 설정을 검사한 뒤 Caddy를 갱신한다. 설정이 같으면 Caddy reload는 아무것도 바꾸지 않는다.
+4. Caddy를 갱신하기 전에 `web-switch.sh --sync`로 저장된 활성 색상과 자산을 복구한다. 구 배포에 롤백 키가 없으면 대기 색상에 기록된 별도 이미지 digest를 이어받고, 새 자산 디렉터리가 없으면 기록된 웹 이미지에서 파일을 꺼낸다. 이어서 Caddy·Prometheus 설정을 검사하고 Caddy를 갱신한다. 설정이 같으면 Caddy reload는 아무것도 바꾸지 않는다.
 5. PostgreSQL 준비 후 이전 migration 컨테이너가 같은 이미지로 정상 종료했는지 확인한다. 이미지가 달라졌거나 성공 기록이 없으면 migration을 먼저 실행한다. 이어서 웹을 blue-green으로 전환하고 봇·모니터링을 서비스별로 `--no-deps`로 조정하며, 각각 healthy를 기다린다. 웹과 Compose는 이미지·실행 설정이 같은 정상 컨테이너를 재생성하지 않는다. 서비스 설정이나 env 파일을 직접 바꾼 경우에는 해당 서비스가 교체될 수 있다.
 6. 인증서 검증을 켠 VPS 직접 HTTPS와 공개 `/docs`의 HTTP 200을 확인한다. 리다이렉트 응답이나 인증서 검증 생략은 배포 성공으로 처리하지 않는다.
 
@@ -163,15 +163,12 @@ VPS에서는 빌드·패키지 설치를 하지 않는다. 서비스 비밀 파�
 
 웹은 `web-blue`·`web-green` 두 Compose 서비스로 교대 배포한다. 활성 색상의 유일한 기준은 `.env`의 `MSM2_WEB_ACTIVE`이며 [web-switch.sh](../deploy/web-switch.sh)만 바꾼다. Caddy는 요청마다 `caddy/web-active`에 적힌 호스트로 전달하므로 전환에 reload가 필요 없다. 이 파일과 `COMPOSE_PROFILES`는 `.env`에서 파생하고 저장소에 넣지 않는다. 각 색상은 같은 이름의 profile을 가지므로 `docker compose up -d`는 활성 색상만 다룬다. 봇과 Prometheus가 쓰는 `web:3000`은 Caddy의 `edge` 네트워크 별칭과 호스트에 게시하지 않는 내부 사이트이며, 같은 파일로 활성 색상에 전달한다.
 
-1. 활성 색상이 healthy하고 실행 중인 이미지가 목표와 같으며 Compose가 재생성할 설정 변경도 없으면 건너뛰고, 이전 전환에서 남은 비활성 색상이 실행 중이면 정지한다. unhealthy·정지 상태나 env 파일 변경은 같은 이미지라도 새 색상으로 교체한다.
-2. 대기 색상을 새 이미지로 다시 만들고 healthy를 기다린 뒤 Caddy 컨테이너에서 새 색상의 `/docs`를 확인한다. 이 단계까지 사용자 요청은 기존 색상만 받는다.
-3. 활성 웹의 `/_app/immutable` 해시 자산을 `caddy/web-assets/current`에, 새 색상의 자산을 `next`에 준비하고, `caddy/web-active`를 원자적으로 교체해 새 요청을 새 색상으로 보낸 뒤 내부 사이트 응답을 확인한다.
-4. `.env`에 새 색상의 이미지, `MSM2_WEB_ACTIVE`, `COMPOSE_PROFILES`를 한 번에 기록한다. 이미지가 바뀐 전환이면 기존 이미지를 `MSM2_WEB_ROLLBACK_IMAGE`로 함께 기록한다. 이 기록이 전환의 커밋 지점이며, 이후 자산 사본을 `current`→`previous`, `next`→`current`로 교체한다. 같은 이미지 복구는 롤백 대상과 `previous`를 보존한다.
-5. 구 색상을 정지한다. 새 요청이 없는 상태에서 SIGTERM을 받아 진행 중 요청을 최대 60초 마친다.
+1. 저장된 활성 색상으로 Caddy 대상을 복구한다. 활성 웹이 healthy하고 이미지와 실행 설정이 같으면 기존 컨테이너를 유지한다. 활성 컨테이너가 삭제된 경우에도 릴리스 변경 여부는 `.env`에 기록된 이미지로 판단한다.
+2. 대기 색상을 기동하고 healthy를 기다린 뒤, Caddy 컨테이너에서 해당 웹의 `/docs`에 직접 접속한다. 대기 색상의 디렉터리에 새 웹의 해시 자산과 직전 릴리스의 자산을 함께 준비한다. 같은 이미지의 복구나 환경 설정 변경에서는 기존 롤백 이미지와 자산을 이어받는다.
+3. `.env`에 이미지, 활성 색상, Compose profile, 롤백 digest를 한 번에 저장한다. 이 시점까지 공개 요청은 기존 웹이 처리하고, 첫 배포는 HTTP 503으로 대기한다.
+4. `caddy/web-active`를 원자적으로 교체한다. Caddy는 각 요청에서 선택한 색상으로 웹 요청과 `/_app/immutable` 파일을 처리한다. 내부 주소를 통해 새 경로의 응답을 확인한 뒤 구 컨테이너를 정지한다.
 
-Caddy는 `/_app/immutable` 요청을 `current`·`previous` 사본에서 먼저 찾고, 없으면 활성 웹으로 넘긴다. 사본은 현재·직전 릴리스이므로 전환 직전에 이전 HTML을 받은 브라우저도 이전 JS를 받아 동작한다. 응답 헤더와 압축본은 adapter-node와 같다.
-
-4단계 전에 실패하면 Caddy 대상을 기존 색상으로 되돌리고 후보 자산과 대기 색상을 버린 뒤 배포를 실패로 끝낸다. 롤백 대상과 직전 자산은 그대로다. 전환 중 중단되어도 다음 배포가 `.env` 기준으로 대상을 다시 만든다. 웹만 직전 버전으로 되돌릴 때는 배포 경로에서 `flock -n .deploy.lock bash web-switch.sh --rollback`을 실행한다. 같은 무중단 절차로 `MSM2_WEB_ROLLBACK_IMAGE`의 직전 이미지를 띄운다.
+상태 저장에 실패하면 후보를 정지하고 기존 웹과 자산을 계속 제공한다. 저장 후 공개 대상 교체가 실패하면 두 컨테이너를 유지한다. 다음 배포는 `.env`에 기록된 색상과 이미 준비된 자산을 먼저 게시하고 남은 컨테이너를 정리한다. 웹 롤백은 배포 경로에서 `flock -n .deploy.lock bash web-switch.sh --rollback`을 실행하며 같은 절차로 직전 릴리스에 트래픽을 보낸다.
 
 - **migration 호환:** migration은 기존 색상이 실행 중일 때 적용되고 직전 웹이 롤백 대상이다. 컬럼·테이블 삭제, 이름 변경, 기존 값을 거부하는 제약 추가는 두 릴리스에 나눈다. 먼저 새 구조를 추가해 양쪽 버전이 동작하게 하고 다음 릴리스에서 이전 구조를 삭제한다.
 - **웹↔봇 계약:** 웹이 봇보다 먼저 교체되므로 내부 API는 한 릴리스 동안 이전 봇의 요청 형식을 받는다.

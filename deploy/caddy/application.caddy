@@ -1,10 +1,16 @@
-# 해시 자산은 web-switch.sh가 복사한 현재(current)·직전(previous) 릴리스 사본에서 제공한다.
+# 요청마다 활성 색상을 한 번 읽고 같은 색상의 자산과 웹을 사용한다.
 # 전환 직전에 받은 HTML이 이전 JS를 요청해도 찾을 수 있으며, 사본에 없으면 활성 웹으로 넘긴다.
+vars web_target {file./etc/caddy/web-active}
+@pending vars web_target web-pending
+handle @pending {
+    respond 503
+}
+
 @release_asset {
     path /_app/immutable/*
     file {
         root /etc/caddy/web-assets
-        try_files /current{path} /previous{path}
+        try_files /{http.vars.web_target}/current{path} /{http.vars.web_target}/previous{path}
     }
 }
 handle @release_asset {
@@ -19,7 +25,7 @@ handle @release_asset {
 # 기본 전송은 요청·SSE를 버퍼링하지 않으며 위조된 X-Forwarded-*를 신뢰하지 않는다.
 # 활성 웹 색상은 web-switch.sh가 쓰는 web-active를 요청마다 읽으므로 전환에 reload가 필요 없다.
 handle {
-    reverse_proxy {file./etc/caddy/web-active}:3000 {
+    reverse_proxy {http.vars.web_target}:3000 {
         transport http {
             dial_timeout 5s
             response_header_timeout 60s

@@ -34,9 +34,12 @@ const server = createServer((request, response) => {
             response.statusCode = 404;
             response.end();
         }
-    // /slow는 구 색상 종료 시점에 진행 중인 긴 요청(업로드 등)을 흉내 낸다.
-    } else if (request.url === '/slow') setTimeout(() => response.end(version), 6000);
-    else response.end(version);
+    } else if (request.url === '/page') {
+        response.end('<script src="/_app/immutable/' + version.trim() + '.js"></script>');
+    } else if (request.url === '/slow') {
+        // 구 색상 종료 시점에 진행 중인 긴 요청(업로드 등)을 흉내 낸다.
+        setTimeout(() => response.end(version), 6000);
+    } else response.end(version);
 });
 server.listen(3000);
 // adapter-node처럼 새 연결을 거절하고 진행 중 요청을 마친 뒤 종료한다.
@@ -89,6 +92,8 @@ services:
         depends_on: [caddy]
     caddy:
         image: $caddy_image
+        environment:
+            MSM2_CADDY_HANDLER: application.caddy
         volumes:
             - ./caddy:/etc/caddy:ro
         stop_grace_period: 1s
@@ -120,7 +125,8 @@ services:
         profiles: [web-green]$web_service
 YAML
 : > web.env
-printf 'http://:3000 {\n    import application.caddy\n}\n' > caddy/Caddyfile
+# 공개 사이트의 핸들러도 같은 설정으로 검사하되 격리된 HTTP 포트를 사용한다.
+sed 's|^monkeybot\.lol {|http://monkeybot.lol:8080 {|' "$root/deploy/caddy/Caddyfile" > caddy/Caddyfile
 cp "$root/deploy/caddy/application.caddy" caddy/
 
 # 운영 Compose 구성(의존성 순환·병합)과 Caddyfile이 유효한지 먼저 확인한다.
@@ -223,6 +229,12 @@ PY
 # 1. 첫 배포: 활성 색상이 없으면 web-blue로 시작한다.
 printf 'COMPOSE_FILE=base.yml:app.yml\nMSM2_WEB_ACTIVE=\nMSM2_WEB_BLUE_IMAGE=\nMSM2_WEB_GREEN_IMAGE=\n' > .env
 WEB_IMAGE=$(image v2)
+mkdir .env.next
+if apply; then exit 1; fi
+rmdir .env.next
+pending_response=$(docker compose exec -T caddy wget -S -O /dev/null --header 'Host: monkeybot.lol' \
+    http://127.0.0.1:8080/page 2>&1 || true)
+[[ "$pending_response" == *'503 Service Unavailable'* ]]
 apply
 [[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(env_value COMPOSE_PROFILES)" == web-blue ]]
 [[ "$(cat caddy/web-active)" == web-blue && "$(respond)" == v2 ]]
@@ -259,6 +271,15 @@ headers=$(docker compose exec -T caddy wget -S -q -O /dev/null http://127.0.0.1:
 [[ "${headers,,}" == *'cache-control: public, max-age=31536000, immutable'* ]]
 green=$(snapshot web-green)
 
+# 구 배포의 색상별 사본과 .env에서 같은 웹 이미지로 업그레이드한다.
+mv caddy/web-assets/web-blue/current caddy/web-assets/blue
+mv caddy/web-assets/web-green/current caddy/web-assets/green
+rm -rf -- caddy/web-assets/web-blue caddy/web-assets/web-green
+sed -i '/^MSM2_WEB_ROLLBACK_IMAGE=/d' .env
+apply
+[[ "$(snapshot web-green)" == "$green" && "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v2)" ]]
+[[ "$(asset v2)" == v2 && "$(asset v3)" == v3 ]]
+
 # 5. 새 웹 healthcheck 실패: 활성 색상·.env·Caddy 대상 유지, 요청 실패 없음.
 state_before=$(web_state)
 WEB_IMAGE=$(image bad)
@@ -280,8 +301,21 @@ blue=$(snapshot web-blue)
 state_before=$(web_state)
 mkdir .env.next
 WEB_IMAGE=$(image v1)
-if apply; then exit 1; fi
+# 저장 시점의 실제 공개 HTML을 받아, 실패 후에도 그 HTML의 JS를 읽을 수 있는지 검사한다.
+python3() {
+    if [[ ${2:-} == MSM2_WEB_*_IMAGE=* ]]; then
+        docker compose exec -T caddy wget -qO- --header 'Host: monkeybot.lol' \
+            http://127.0.0.1:8080/page < /dev/null > commit-page.html
+    fi
+    command python3 "$@"
+}
+export -f python3
+if apply v2 v2; then exit 1; fi
+unset -f python3
 rmdir .env.next
+[[ "$(cat commit-page.html)" == '<script src="/_app/immutable/v2.js"></script>' ]]
+[[ "$(docker compose exec -T caddy wget -qO- --header 'Host: monkeybot.lol' \
+    http://127.0.0.1:8080/_app/immutable/v2.js)" == v2 ]]
 [[ "$(web_state)" == "$state_before" && "$(respond)" == v2 && "$(snapshot web-blue)" == "$blue" ]]
 [[ "$(asset v3)" == v3 && "$(asset v2)" == v2 ]]
 if asset v1 > /dev/null 2>&1; then exit 1; fi
@@ -308,6 +342,13 @@ apply v2 v2
 #    같은 이미지 복구는 롤백 대상과 직전 자산을 보존한다.
 [[ "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v3)" && "$(asset v3)" == v3 ]]
 green=$(snapshot web-green)
+
+# 두 색상에 같은 이미지가 남은 구 current/previous 배치는 별도 롤백 digest를 그대로 사용한다.
+mv caddy/web-assets/web-green/current caddy/web-assets/current
+mv caddy/web-assets/web-green/previous caddy/web-assets/previous
+rm -rf -- caddy/web-assets/web-blue caddy/web-assets/web-green
+apply
+[[ "$(snapshot web-green)" == "$green" && "$(asset v3)" == v3 && "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v3)" ]]
 
 # 10. migration 실패: 웹·봇 유지.
 MIGRATE_IMAGE=$(image v2)
@@ -340,4 +381,27 @@ apply v1 v1
 green=$(snapshot web-green)
 apply
 [[ "$(snapshot web-green)" == "$green" ]]
-printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·커밋 실패 시 자산 유지·잔여 색상 정리·중단 복구·unhealthy 교체·env 변경 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
+
+# 14. 상태 저장 뒤 Caddy 대상 교체가 실패해도 재시도와 이후 같은 이미지 교체에서 직전 JS를 보존한다.
+mv() {
+    if [[ "$1" == caddy/web-active.next && "$(cat "$1")" == web-blue ]]; then return 74; fi
+    command mv "$@"
+}
+export -f mv
+WEB_IMAGE=$(image v3)
+if bash "$root/deploy/web-switch.sh" "$WEB_IMAGE"; then exit 1; fi
+unset -f mv
+[[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(respond)" == v1 && "$(web_health blue)" == healthy ]]
+apply
+[[ "$(respond)" == v3 && "$(asset v1)" == v1 && "$(snapshot web-green)" == *' false' ]]
+printf 'TEST_SETTING=2\n' > web.env
+apply
+[[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(asset v1)" == v1 && "$(asset v3)" == v3 ]]
+
+# 15. 활성 컨테이너가 사라진 뒤 같은 이미지를 복구하고 실제로 직전 릴리스까지 롤백한다.
+docker compose --profile web-green rm --stop --force web-green
+apply
+[[ "$(respond)" == v3 && "$(env_value MSM2_WEB_ROLLBACK_IMAGE)" == "$(image v1)" && "$(asset v1)" == v1 ]]
+bash "$root/deploy/web-switch.sh" --rollback
+[[ "$(respond)" == v1 && "$(asset v3)" == v3 ]]
+printf '선택 배포·상태 이관·트래픽 전환·직전 자산 유지·실패와 재시도·롤백 검증 통과\n'

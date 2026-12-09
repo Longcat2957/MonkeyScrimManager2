@@ -4,13 +4,13 @@ set -euo pipefail
 # 웹을 blue·green으로 교대 배포한다. 배포 디렉터리에서 실행하며 .env의 MSM2_WEB_ACTIVE가 유일한 기준이다.
 # Caddy는 요청마다 caddy/web-active의 호스트 이름으로 전달하므로 전환에 reload가 필요 없다.
 # reload는 수신 소켓을 교체하며 진행 중인 연결을 드물게 끊는다. 이 파일과 COMPOSE_PROFILES는 .env에서 파생한다.
-#   web-switch.sh --sync      .env 기준으로 caddy/web-active를 생성한다.
+#   web-switch.sh --sync      저장된 릴리스의 자산과 Caddy 대상을 복구한다.
 #   web-switch.sh <이미지>     대기 색상에 이미지를 띄워 검증한 뒤 트래픽을 전환한다.
 #   web-switch.sh --rollback  MSM2_WEB_ROLLBACK_IMAGE(직전 릴리스)로 같은 전환을 한다.
 # deploy.sh 밖에서는 flock -n .deploy.lock bash web-switch.sh …로 실행한다.
 mode=${1:?--sync, --rollback 또는 웹 이미지를 지정해 주세요}
 test -f .env
-# adapter-node 빌드의 해시 자산 위치와, Caddy가 현재(current)·직전(previous) 릴리스 사본을 읽는 위치다.
+# 각 색상의 디렉터리에 해당 릴리스의 current와 previous를 함께 준비한다.
 immutable_dir=/app/apps/web/build/client/_app/immutable
 assets_dir=caddy/web-assets
 
@@ -50,11 +50,6 @@ write_target() {
     mv caddy/web-active.next caddy/web-active
 }
 
-sync_target() {
-    write_target "web-${active:-blue}"
-}
-
-# --all이면 정지된 컨테이너도 찾는다.
 container_of() {
     docker compose --profile "web-$1" ps --quiet "${@:2}" "web-$1"
 }
@@ -63,15 +58,37 @@ image_id() {
     docker image inspect --format '{{.Id}}' "$1" 2> /dev/null || true
 }
 
-# 컨테이너의 해시 자산을 caddy/web-assets/<이름>에 복사한다.
-# 교체 중 사본에 없는 파일은 Caddy가 활성 웹으로 넘기므로 rm·mv 사이에도 요청이 실패하지 않는다.
-copy_assets() {
-    rm -rf -- "${assets_dir:?}/$2.tmp"
-    mkdir -p "$assets_dir/$2.tmp/_app"
-    docker cp "$1:$immutable_dir" "$assets_dir/$2.tmp/_app/immutable" > /dev/null
-    rm -rf -- "${assets_dir:?}/$2"
-    mv "$assets_dir/$2.tmp" "$assets_dir/$2"
+# 기존 배치에서는 디렉터리 이름만으로 중단 당시의 이미지 버전을 알 수 없어 기록된 이미지에서 복원한다.
+restore_assets() {
+    local dest=$2
+    [[ -d "$dest/_app/immutable" ]] && return 0
+    rm -rf -- "${dest:?}.tmp"
+    mkdir -p "$dest.tmp/_app/immutable"
+    docker run --rm --network none --entrypoint tar "$1" -C "$immutable_dir" -cf - . \
+        | tar -xf - -C "$dest.tmp/_app/immutable"
+    rm -rf -- "${dest:?}"
+    mv -T "$dest.tmp" "$dest"
 }
+
+active_ref=
+rollback=$(env_value MSM2_WEB_ROLLBACK_IMAGE)
+if [[ -n "$active" ]]; then
+    active_ref=$(env_value "MSM2_WEB_${active^^}_IMAGE")
+    test -n "$active_ref"
+    active_assets="$assets_dir/web-$active"
+    # 색상별 이미지에만 이력이 있던 배치를 처음 읽을 때 직전 digest를 이어받는다.
+    if [[ -z "$rollback" && ! -d "$active_assets" ]]; then
+        old_idle_ref=$(env_value "MSM2_WEB_${idle^^}_IMAGE")
+        if [[ -n "$old_idle_ref" && "$old_idle_ref" != "$active_ref" ]]; then
+            rollback=$old_idle_ref
+            set_env "MSM2_WEB_ROLLBACK_IMAGE=$rollback"
+        fi
+    fi
+    restore_assets "$active_ref" "$active_assets/current"
+    if [[ -n "$rollback" ]]; then restore_assets "$rollback" "$active_assets/previous"; fi
+fi
+# 수동 롤백과 재시도도 커밋된 대상을 먼저 복구한 뒤에만 반대 색상을 재사용한다.
+write_target "web-${active:-pending}"
 
 in_caddy() {
     docker compose exec -T caddy "$@"
@@ -79,11 +96,10 @@ in_caddy() {
 
 case "$mode" in
     --sync)
-        sync_target
         exit 0
         ;;
     --rollback)
-        image=$(env_value MSM2_WEB_ROLLBACK_IMAGE)
+        image=$rollback
         if [[ -z "$image" ]]; then
             printf '롤백할 직전 웹 이미지가 없습니다.\n' >&2
             exit 1
@@ -93,26 +109,29 @@ case "$mode" in
 esac
 test -n "$image"
 
-current=
-if [[ -n "$active" ]]; then current=$(container_of "$active" --all); fi
-current_image=
-if [[ -n "$current" ]]; then current_image=$(docker inspect --format '{{.Image}}' "$current"); fi
 target_image=$(image_id "$image")
-# 같은 이미지로 복구하는 배포는 롤백 대상과 직전 자산을 바꾸지 않는다.
 release_changed=true
-if [[ -n "$current_image" && "$current_image" == "$target_image" ]]; then release_changed=false; fi
+current=
+if [[ -n "$active" ]]; then
+    current=$(container_of "$active" --all)
+    # 컨테이너가 삭제된 복구도 직전 릴리스를 보존한다. 배포 기록과 실제 실행 상태는 별도로 확인한다.
+    if [[ "$active_ref" == "$image" || ( -n "$target_image" && "$(image_id "$active_ref")" == "$target_image" ) ]]; then
+        release_changed=false
+    fi
+fi
 
 # 활성 웹이 healthy하고, 실행 중인 이미지가 목표와 같고, 대상 이미지를 넣어도 Compose가 재생성하지 않으면
 # 서비스별 선택 배포처럼 건너뛴다. 서비스 설정·env 파일 변경은 Compose의 재생성 판단(--dry-run)에 맡긴다.
 # Compose 5.1.1의 `config --hash`는 컨테이너 라벨과 다른 값을 내므로 직접 비교하지 않는다.
 # 진행 출력 설정(COMPOSE_PROGRESS=quiet 등)과 무관하게 판단하도록 plain을 명시하고 Running을 직접 확인한다.
 if [[ -n "$current" && "$release_changed" == false ]]; then
-    health=$(docker inspect --format '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$current")
+    state=$(docker inspect --format '{{.Image}} {{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$current")
     plan=$(env "MSM2_WEB_${active^^}_IMAGE=$image" docker compose --progress plain --profile "web-$active" \
         up -d --no-deps --dry-run "web-$active" 2>&1)
-    if [[ "$health" == 'true healthy' && "$plan" == *Running* && "$plan" != *Recreate* ]]; then
+    if [[ "$state" == "$target_image true healthy" && "$plan" == *Running* && "$plan" != *Recreate* ]]; then
         # 이전 전환이 커밋 후 구 색상을 정지하기 전에 중단됐다면 남은 비활성 색상을 정리한다.
         if [[ -n "$(container_of "$idle")" ]]; then
+            in_caddy wget -q -O /dev/null -T 10 http://127.0.0.1:3000/docs
             printf '남은 비활성 웹을 정지합니다: web-%s\n' "$idle"
             docker compose --profile "web-$idle" stop "web-$idle"
         fi
@@ -121,15 +140,12 @@ if [[ -n "$current" && "$release_changed" == false ]]; then
     fi
 fi
 
-committed=false
 on_exit() {
-    local status=$?
+    local status=$? saved_active
     trap - EXIT
-    if [[ "$committed" != true ]]; then
-        # 커밋 전 실패는 .env 기준(기존 색상)으로 Caddy 대상을 되돌리고 대기 색상과 후보 자산을 버린다.
+    # .env 교체 직후 신호를 받아도 커밋된 컨테이너는 다음 실행에서 계속 사용한다.
+    if [[ "$status" != 0 ]] && saved_active=$(env_value MSM2_WEB_ACTIVE) && [[ "$saved_active" != "$idle" ]]; then
         printf '웹 전환 실패: 기존 대상을 유지하고 web-%s를 정지합니다.\n' "$idle" >&2
-        sync_target || true
-        rm -rf -- "${assets_dir:?}/next" || true
         docker compose --profile "web-$idle" stop "web-$idle" || true
     fi
     exit "$status"
@@ -142,33 +158,28 @@ docker compose --profile "web-$idle" up -d --no-deps --force-recreate --wait --w
 # healthcheck는 컨테이너 내부 확인이므로 Caddy에서 새 색상까지의 경로를 따로 확인한다.
 in_caddy wget -q -O /dev/null -T 10 "http://web-$idle:3000/docs"
 
-# current는 활성 웹의 자산이어야 전환 직전에 받은 HTML이 계속 동작한다. 후보 자산은 next에만 준비한다.
-# 전환 직후 새 HTML이 요청하는 새 자산은 사본에 없어도 Caddy가 새 활성 웹으로 넘긴다.
-if [[ -n "$current" ]]; then copy_assets "$current" current; fi
-copy_assets "$(container_of "$idle")" next
+# 비활성 색상에 두 릴리스의 파일을 완성한다. 현재 제공 중인 파일은 전환 도중에도 그대로 읽을 수 있다.
+candidate_assets="$assets_dir/web-$idle"
+rm -rf -- "${candidate_assets:?}"
+mkdir -p "$candidate_assets/current/_app"
+docker cp "$(container_of "$idle"):$immutable_dir" "$candidate_assets/current/_app/immutable" > /dev/null
+if [[ -n "$active" && "$release_changed" == true ]]; then
+    rollback=$active_ref
+    cp -al "$active_assets/current" "$candidate_assets/previous"
+elif [[ -n "$rollback" ]]; then
+    cp -al "$active_assets/previous" "$candidate_assets/previous"
+fi
 
+# 상태 기록 뒤 Caddy 대상 파일 하나로 웹과 해시 자산을 함께 전환한다.
+set_env "MSM2_WEB_${idle^^}_IMAGE=$image" "MSM2_WEB_ACTIVE=$idle" "COMPOSE_PROFILES=web-$idle" \
+    "MSM2_WEB_ROLLBACK_IMAGE=$rollback"
 write_target "web-$idle"
 in_caddy wget -q -O /dev/null -T 10 http://127.0.0.1:3000/docs
-
-updates=("MSM2_WEB_${idle^^}_IMAGE=$image" "MSM2_WEB_ACTIVE=$idle" "COMPOSE_PROFILES=web-$idle")
-if [[ -n "$active" && "$release_changed" == true ]]; then
-    updates+=("MSM2_WEB_ROLLBACK_IMAGE=$(env_value "MSM2_WEB_${active^^}_IMAGE")")
-fi
-set_env "${updates[@]}"
-committed=true
-
-# 릴리스가 바뀌면 current를 previous로 넘긴다. 같은 이미지 복구면 previous를 보존한다.
-if [[ "$release_changed" == true && -d "$assets_dir/current" ]]; then
-    rm -rf -- "${assets_dir:?}/previous"
-    mv "$assets_dir/current" "$assets_dir/previous"
-fi
-rm -rf -- "${assets_dir:?}/current"
-mv "$assets_dir/next" "$assets_dir/current"
-# 색상별 사본을 쓰던 이전 배치의 디렉터리를 정리한다.
-rm -rf -- "${assets_dir:?}/blue" "${assets_dir:?}/green"
 
 # 구 색상은 새 요청을 받지 않으며 SIGTERM 후 진행 중 요청을 마치고 종료한다.
 if [[ -n "$active" ]]; then
     docker compose --profile "web-$active" stop "web-$active"
 fi
+# 새 Caddy 설정이 실제 요청을 처리한 뒤 이전 형식의 사본을 정리한다.
+rm -rf -- "${assets_dir:?}"/{blue,green,current,previous,next}
 printf '웹 전환 완료: web-%s (%s)\n' "$idle" "$image"
