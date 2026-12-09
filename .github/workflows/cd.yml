@@ -33,7 +33,7 @@ concurrency:
 jobs:
     deploy:
         runs-on: ubuntu-24.04
-        timeout-minutes: 10
+        timeout-minutes: 15
         environment: production
         steps:
             - name: 배포 설정 읽기
@@ -83,7 +83,7 @@ jobs:
                       rm -rf -- "$RUNNER_TEMP/msm2-ssh"
                   }
                   trap cleanup EXIT
-                  tar -czf "$RUNNER_TEMP/deploy.tar.gz" -C deploy compose.yml compose.app.yml deploy.sh apply-app.sh caddy prometheus grafana
+                  tar -czf "$RUNNER_TEMP/deploy.tar.gz" -C deploy compose.yml compose.app.yml deploy.sh apply-app.sh web-switch.sh caddy prometheus grafana
                   ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" "mkdir -m 700 -p '$staging'"
                   scp "${ssh_options[@]}" -P "$VPS_PORT" "$RUNNER_TEMP/deploy.tar.gz" "$destination:$staging/deploy.tar.gz"
                   ssh "${ssh_options[@]}" -p "$VPS_PORT" "$destination" "tar -xzf '$staging/deploy.tar.gz' -C '$staging'"

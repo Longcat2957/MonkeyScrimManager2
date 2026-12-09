@@ -11,8 +11,9 @@
 | [compose.yml](../deploy/compose.yml) | 기본 인프라: Caddy·PostgreSQL, 상태 확인, 로그 회전, 네트워크, 인증서 영속 볼륨과 기존 DB 외부 볼륨 |
 | [compose.app.yml](../deploy/compose.app.yml) | 같은 프로젝트에 웹·봇·일회성 migration·Prometheus·Grafana를 합치는 앱 구성. 이미지 설정이 없으면 실패 |
 | [Compose 환경 예제](../deploy/.env.example) | 경로·볼륨·포트와 후속 릴리스 이미지 설정. 서비스 비밀 값과 분리 |
-| [caddy/](../deploy/caddy/) | Caddy 자동 HTTPS와 내부 경로 차단·앱·Grafana 프록시 설정 |
-| [prometheus/](../deploy/prometheus/) | 웹 `/metrics`를 15초마다 수집하고 Compose DNS로 replica를 자동 발견하는 설정 |
+| [caddy/](../deploy/caddy/) | Caddy 자동 HTTPS와 내부 경로 차단·활성 웹 색상·Grafana 프록시, 내부 주소 `web:3000` 설정 |
+| [prometheus/](../deploy/prometheus/) | 내부 주소 `web:3000`으로 활성 웹의 `/metrics`를 15초마다 수집하는 설정 |
+| [web-switch.sh](../deploy/web-switch.sh) | 웹 blue-green 전환·롤백과 활성 색상 파일 생성 |
 | [grafana/](../deploy/grafana/) | Prometheus 데이터 소스와 API 성능 대시보드 프로비저닝 |
 | [provision.sql](../deploy/postgres/provision.sql) | MSM2 전용 DB·비특권 계정·미래 migration 객체의 런타임 권한 준비 |
 
@@ -42,19 +43,19 @@ DB의 기존 loopback 포트 `127.0.0.1:10010`과 `deploy_data`·`monkeybot_tunn
 
 ### 앱 서비스 연결
 
-이미지와 `web.env`·`bot.env`·`migration.env`·`grafana.env`가 준비된 릴리스에서는 `.env`의 `COMPOSE_FILE`을 `compose.yml:compose.app.yml`로 전환한다. 명령은 같은 `docker compose`를 사용한다. 앱 구성은 `postgres` 정상 → `migrate` 성공 → `web` 정상 → `bot` 정상 → Prometheus·Grafana 순서다. Caddy는 이때 `maintenance.caddy` 대신 `application.caddy`를 읽고 웹과 Grafana를 연결한다.
+이미지와 `web.env`·`bot.env`·`migration.env`·`grafana.env`가 준비된 릴리스에서는 `.env`의 `COMPOSE_FILE`을 `compose.yml:compose.app.yml`로 전환한다. 명령은 같은 `docker compose`를 사용한다. 앱 구성은 `postgres` 정상 → `migrate` 성공 → 활성 웹 색상 정상 → `bot` 정상 → Prometheus·Grafana 순서다. Caddy는 이때 `maintenance.caddy` 대신 `application.caddy`를 읽고 웹과 Grafana를 연결한다. 웹은 `web-blue`·`web-green` 두 서비스로 교대 배포하며 [웹 blue-green 전환](#웹-blue-green-전환)을 따른다.
 
 Caddy의 HTTP `/healthz` 200은 프록시 생존 확인이다. 앱 구성의 웹 healthcheck는 실행 계정으로 업무 테이블 조회와 `/docs` 응답을 확인한다. 봇 상태 서버는 Compose에서 `BOT_STATUS_HOST=0.0.0.0`으로 바인딩하며 공개 포트 없이 웹이 내부 상태를 조회한다. 실제 봇은 CD가 기동하며 슬래시 명령 등록은 별도 운영 명령이다.
 
-Prometheus는 `web:3000/metrics`만 내부 네트워크에서 수집하며 공개 포트가 없다. Grafana는 `https://monkeybot.lol/grafana/`에서 로그인 후 대시보드를 보여 준다. Caddy는 `/metrics`와 `/internal`을 404로 막고 `/grafana`만 Grafana로 프록시한다. `grafana.env`의 관리자 비밀번호는 최초 기동 전에 32자 이상 난수로 채운다. 이 값은 최초 기동에만 적용된다.
+Prometheus는 `web:3000/metrics`만 내부 네트워크에서 수집하며 공개 포트가 없다. `web:3000`은 Caddy의 비공개 내부 사이트이며 활성 웹 색상으로 전달한다. Grafana는 `https://monkeybot.lol/grafana/`에서 로그인 후 대시보드를 보여 준다. Caddy는 `/metrics`와 `/internal`을 404로 막고 `/grafana`만 Grafana로 프록시한다. `grafana.env`의 관리자 비밀번호는 최초 기동 전에 32자 이상 난수로 채운다. 이 값은 최초 기동에만 적용된다.
 
 ### API 성능 모니터링
 
-앱은 프로세스 누적 Prometheus 메트릭을 `/metrics`에 노출한다. Caddy와 nginx 예제는 이 경로를 공개하지 않으며 Prometheus만 Compose 내부 `web:3000`에 접속한다. Prometheus는 `web` 서비스의 DNS A 레코드로 replica 주소를 30초마다 갱신하므로 `web` scale-out 시 별도 target 등록 없이 각 인스턴스를 수집한다. 메트릭은 HTTP 요청·지연, DB 쿼리·풀 대기, Riot·Discord·Data Dragon·봇 호출, DB 풀 연결 수, 프로세스 메모리·가동 시간을 포함한다.
+앱은 프로세스 누적 Prometheus 메트릭을 `/metrics`에 노출한다. Caddy와 nginx 예제는 이 경로를 공개하지 않으며 Prometheus만 Compose 내부 `web:3000`에 접속하며, Caddy 내부 사이트를 거쳐 그 시점의 활성 웹 색상을 수집한다. 메트릭은 HTTP 요청·지연, DB 쿼리·풀 대기, Riot·Discord·Data Dragon·봇 호출, DB 풀 연결 수, 프로세스 메모리·가동 시간을 포함한다.
 
 메트릭 이름·label·패널·PromQL·요청 로그 읽기 방법은 [모니터링 안내](monitoring.md)를 따른다.
 
-메트릭은 앱 프로세스가 재시작하면 0부터 다시 시작하며 replica별로 별도 값이다. 장기 이력은 Prometheus가 보관한다. `monkeybot-prometheus-data` 볼륨은 30일 보존이며 삭제하지 않는다. Grafana 대시보드는 저장소의 프로비저닝 파일로 만들고 `monkeybot-grafana-data`에는 로그인·세션 상태만 둔다.
+메트릭은 앱 프로세스가 재시작하거나 웹 색상이 전환되면 0부터 다시 시작한다. 장기 이력은 Prometheus가 보관한다. `monkeybot-prometheus-data` 볼륨은 30일 보존이며 삭제하지 않는다. Grafana 대시보드는 저장소의 프로비저닝 파일로 만들고 `monkeybot-grafana-data`에는 로그인·세션 상태만 둔다.
 
 Prometheus와 Grafana 이미지는 digest로 고정한다. `docker compose up`은 `grafana.env`가 없으면 실패하므로 서버에서 먼저 0600 파일을 준비한다. Grafana는 익명 접근과 가입을 끄고 HTTPS 쿠키를 사용한다. `/grafana/api/health` 200은 프록시 연결 확인이며 대시보드 접근에는 로그인이 필요하다. `GF_SECURITY_ADMIN_PASSWORD`는 최초 기동에만 적용된다. 이후 비밀번호 변경·분실은 Grafana UI 또는 `docker compose exec -T grafana grafana cli admin reset-admin-password '<새 비밀번호>'`를 사용한다.
 
@@ -137,7 +138,7 @@ CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP
 
 GHCR 빌드 태그는 `<서비스>-<빌드 입력 SHA256>`이다. 기존 태그가 있으면 재사용한다. CI는 검사 통과 후 같은 manifest에 커밋 SHA 태그와 `<서비스>-verified-<CI 입력 SHA256>` 태그를 붙인다. [CI 입력 태그](../deploy/ci-input-tag.rb)는 CI 경로 필터를 적용한 뒤 Git 파일 경로·모드·객체 ID로 계산한다. CD는 dev 이력에 속한 main 커밋에서 같은 검증 태그를 계산해 이미지를 받고, 서비스별 빌드 입력 라벨까지 대조한 후 `MSM2_WEB_IMAGE`, `MSM2_BOT_IMAGE`, `MSM2_MIGRATE_IMAGE`에 각각 digest를 기록한다. 이미지의 OCI revision은 해당 이미지를 처음 빌드한 커밋이다. 운영 중인 digest와 롤백에 필요한 이미지는 GHCR에 보관한다.
 
-로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다.
+로컬에서 `bash scripts/verify_selective_deployment.sh`를 실행하면 격리된 Compose 프로젝트에서 서비스별 단독 교체, 공통 변경, 같은 릴리스 재실행, migration 실패 후 재시도의 컨테이너 ID와 시작 시각을 검증한다. 운영과 같은 Caddy 이미지·`application.caddy`·배포 스크립트로 최초 blue-green 전환, 웹 전환, 새 웹 healthcheck 실패, 롤백, 중단된 전환의 복구를 실행하며 그동안 Caddy로 보낸 요청의 실패가 0건이고 전환 후 구 버전 응답이 없는지, 전환 전에 시작한 긴 요청이 구 버전으로 끝나는지 확인한다.
 
 ## main 배포
 
@@ -150,12 +151,33 @@ Discord 앱은 멤버 동기화에 필요한 **Server Members Intent**를 활성
 1. Compose·Caddy 설정과 [deploy.sh](../deploy/deploy.sh)를 임시 디렉터리로 전송한다.
 2. Actions의 `GITHUB_TOKEN`으로 GHCR에 로그인해 세 서비스 이미지를 받는다. 하나라도 누락되거나 빌드 입력이 다르면 운영 설정 변경 전에 중단한다.
 3. `/var/backups/monkeybot/release-<UTC시각>-…`에 기존 Compose·프록시 설정과 `msm2_main` custom dump·SHA256을 보관한다. 백업 검사가 실패하면 배포를 중단한다.
-4. PostgreSQL 준비 후 이전 migration 컨테이너가 같은 이미지로 정상 종료했는지 확인한다. 이미지가 달라졌거나 성공 기록이 없으면 migration을 먼저 실행한다. 이어서 웹·봇·모니터링을 서비스별로 `--no-deps`로 조정하며, 각각 healthy를 기다린다. Compose는 이미지·실행 설정이 같은 정상 컨테이너를 재생성하지 않는다. 서비스 설정이나 env 파일을 직접 바꾼 경우에는 해당 서비스가 재생성될 수 있다. 기존 공통 이미지에서 처음 전환할 때는 웹·봇이 각각 한 번 교체된다. 최초 전환에서는 기존 nginx를 중지해 80·443을 넘긴 뒤 Caddy를 올린다. 전환이 실패하면 Caddy를 중지하고 이전 nginx를 다시 시작하며 성공한 뒤 이전 nginx 컨테이너를 제거한다.
-5. Caddy를 reload하고 인증서 검증을 켠 VPS 직접 HTTPS와 공개 `/docs`의 HTTP 200을 확인한다. 리다이렉트 응답이나 인증서 검증 생략은 배포 성공으로 처리하지 않는다.
+4. `.env`의 활성 웹 색상으로 `caddy/web-active`를 만들고 Caddy·Prometheus 설정을 검사한 뒤 Caddy를 갱신한다. 설정이 같으면 Caddy reload는 아무것도 바꾸지 않는다.
+5. PostgreSQL 준비 후 이전 migration 컨테이너가 같은 이미지로 정상 종료했는지 확인한다. 이미지가 달라졌거나 성공 기록이 없으면 migration을 먼저 실행한다. 이어서 웹을 blue-green으로 전환하고 봇·모니터링을 서비스별로 `--no-deps`로 조정하며, 각각 healthy를 기다린다. 웹과 Compose는 이미지·실행 설정이 같은 정상 컨테이너를 재생성하지 않는다. 서비스 설정이나 env 파일을 직접 바꾼 경우에는 해당 서비스가 교체될 수 있다.
+6. 인증서 검증을 켠 VPS 직접 HTTPS와 공개 `/docs`의 HTTP 200을 확인한다. 리다이렉트 응답이나 인증서 검증 생략은 배포 성공으로 처리하지 않는다.
 
 VPS에서는 빌드·패키지 설치를 하지 않는다. 서비스 비밀 파일과 PostgreSQL 볼륨을 유지하며, 임시 전송 파일과 GHCR 인증 정보는 작업 종료 시 제거한다. [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/), [GHCR 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-in-a-github-actions-workflow)
 
-실패 시 Actions와 `docker compose ps`, `docker compose logs --tail=100 caddy web bot migrate`로 상태를 확인한다. 자동 DB 복원은 하지 않는다. 이전 앱으로 돌아가려면 백업된 `.env`·Compose·프록시 설정을 복구하고 `docker compose up -d --wait`를 실행한다. nginx 구성으로 돌아가는 경우 Caddy를 먼저 중지해 포트 충돌을 피한다. DNS only에서 브라우저가 신뢰하지 않는 과거 Origin CA 인증서를 그대로 쓰지 않는다. 이미 적용한 migration과 이전 앱의 호환성을 확인하며 DB 복원이 필요하면 보관된 dump를 별도 빈 DB에 복원해 전환한다.
+실패 시 Actions와 `docker compose ps`, `docker compose logs --tail=100 caddy web-blue web-green bot migrate`로 상태를 확인한다. 자동 DB 복원은 하지 않는다. 웹만 직전 버전으로 돌아가려면 아래 롤백을 사용한다. 봇·migration까지 이전 앱으로 돌아가려면 백업된 `.env`·Compose·프록시 설정을 복구하고 `bash web-switch.sh --sync` 후 `docker compose up -d --wait`를 실행한다. DNS only에서 브라우저가 신뢰하지 않는 과거 Origin CA 인증서를 그대로 쓰지 않는다. 이미 적용한 migration과 이전 앱의 호환성을 확인하며 DB 복원이 필요하면 보관된 dump를 별도 빈 DB에 복원해 전환한다.
+
+### 웹 blue-green 전환
+
+웹은 `web-blue`·`web-green` 두 Compose 서비스로 교대 배포한다. 활성 색상의 유일한 기준은 `.env`의 `MSM2_WEB_ACTIVE`이며 [web-switch.sh](../deploy/web-switch.sh)만 바꾼다. Caddy는 요청마다 `caddy/web-active`에 적힌 호스트로 전달하므로 전환에 reload가 필요 없다. 이 파일과 `COMPOSE_PROFILES`는 `.env`에서 파생하고 저장소에 넣지 않는다. 각 색상은 같은 이름의 profile을 가지므로 `docker compose up -d`는 활성 색상만 다룬다. 봇과 Prometheus가 쓰는 `web:3000`은 Caddy의 `edge` 네트워크 별칭과 호스트에 게시하지 않는 내부 사이트이며, 같은 파일로 활성 색상에 전달한다.
+
+1. 활성 색상이 같은 이미지·설정으로 실행 중이면 건너뛴다.
+2. 대기 색상을 새 이미지로 다시 만들고 healthy를 기다린 뒤 Caddy 컨테이너에서 새 색상의 `/docs`를 확인한다. 이 단계까지 사용자 요청은 기존 색상만 받는다.
+3. `caddy/web-active`를 원자적으로 교체해 새 요청을 새 색상으로 보내고 내부 사이트 응답을 확인한다.
+4. `.env`에 새 색상의 이미지, `MSM2_WEB_ACTIVE`, `COMPOSE_PROFILES`를 한 번에 기록한다. 이 기록이 전환의 커밋 지점이다.
+5. 구 색상을 정지한다. 새 요청이 없는 상태에서 SIGTERM을 받아 진행 중 요청을 최대 60초 마친다. 컨테이너와 `.env`의 이미지 값은 롤백 대상으로 남는다.
+
+4단계 전에 실패하면 Caddy 대상을 기존 색상으로 되돌리고 대기 색상을 정지한 뒤 배포를 실패로 끝낸다. 전환 중 중단되어도 다음 배포가 `.env` 기준으로 대상을 다시 만든다. 웹만 직전 버전으로 되돌릴 때는 배포 경로에서 `flock -n .deploy.lock bash web-switch.sh --rollback`을 실행한다. 같은 무중단 절차로 대기 색상에 기록된 직전 이미지를 띄운다.
+
+- **migration 호환:** migration은 기존 색상이 실행 중일 때 적용되고 직전 웹이 롤백 대상이다. 컬럼·테이블 삭제, 이름 변경, 기존 값을 거부하는 제약 추가는 두 릴리스에 나눈다. 먼저 새 구조를 추가해 양쪽 버전이 동작하게 하고 다음 릴리스에서 이전 구조를 삭제한다.
+- **웹↔봇 계약:** 웹이 봇보다 먼저 교체되므로 내부 API는 한 릴리스 동안 이전 봇의 요청 형식을 받는다.
+- **겹침 구간:** 새 색상 기동부터 구 색상 종료까지 웹 프로세스가 둘이다. 백그라운드 작업은 DB 잠금으로 중복 처리하지 않으며, 프로세스별 제한(Riot 호출 예산, ROFL·계정 조회 횟수)은 이 동안만 따로 계산된다.
+- **봇:** 같은 토큰으로 두 Gateway 연결을 두면 상호작용을 중복 처리하므로 blue-green 대상이 아니다. 이미지가 바뀐 배포에서만 재생성되어 잠시 끊긴다.
+- **수동 명령:** 대기 색상은 `web-switch.sh`로만 기동하고 `--remove-orphans`를 쓰지 않는다. 활성 색상은 `grep '^MSM2_WEB_ACTIVE=' .env`로 확인한다.
+
+단일 `web` 서비스에서 처음 전환하는 배포는 기존 컨테이너 이름을 대상으로 Caddy를 갱신한다. Caddy 서비스 설정이 바뀌므로 이때 한 번 Caddy가 재생성되어 수 초간 연결이 끊긴다. 이어서 `web-blue`로 전환하고 기존 `web` 컨테이너를 삭제한다.
 
 ## 웹·봇 프로세스
 
@@ -183,7 +205,7 @@ unit은 실패 시 재시작하고 SIGTERM으로 종료한다. 봇의 `After=mon
 
 ## HTTPS 프록시
 
-운영 Compose는 [Caddyfile](../deploy/caddy/Caddyfile)과 [앱 프록시](../deploy/caddy/application.caddy)를 사용한다. 도메인을 지정하면 HTTP는 HTTPS로 308 이동하고 인증서는 자동으로 관리한다. `/internal`·`/internal/…`과 `/metrics`는 외부에서 404이며 봇은 Compose 내부의 웹 주소로 접근한다. 요청 본문은 70MiB로 제한하고 프록시가 본문을 파일에 버퍼링하지 않는다. 웹의 `BODY_SIZE_LIMIT=70M`과 파일 자체 64MiB 제한도 유지한다.
+운영 Compose는 [Caddyfile](../deploy/caddy/Caddyfile)과 [앱 프록시](../deploy/caddy/application.caddy)를 사용한다. 도메인을 지정하면 HTTP는 HTTPS로 308 이동하고 인증서는 자동으로 관리한다. `/internal`·`/internal/…`과 `/metrics`는 외부에서 404이며 봇은 Compose 내부 주소 `web:3000`(Caddy 내부 사이트)으로 접근한다. 요청 본문은 70MiB로 제한하고 프록시가 본문을 파일에 버퍼링하지 않는다. 웹의 `BODY_SIZE_LIMIT=70M`과 파일 자체 64MiB 제한도 유지한다.
 
 Caddy는 외부에서 받은 전달 헤더를 그대로 신뢰하지 않고 실제 연결의 HTTPS 정보를 웹에 제공한다. 웹 포트는 공개하지 않으며 adapter-node의 `PROTOCOL_HEADER=x-forwarded-proto`를 유지한다. Caddy의 접근 로그는 켜지 않고 OAuth callback의 query가 오류 로그에 남지 않도록 처리한다. 인증서·ACME 자료가 있는 영속 볼륨을 백업·복구 대상에 포함하고 `docker compose down -v`로 지우지 않는다. [Caddy Docker 운영](https://caddyserver.com/docs/running#docker-compose), [Caddy reverse_proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)
 
@@ -203,7 +225,7 @@ OAuth callback의 code/state가 접근 로그에 남지 않게 이 사이트의 
 
 `0021_riot_auction_cache` 다음에 `0022_auction_source_retries`를 적용한다. 기존 작업의 선점·대기 시각과 전적은 보존한다. 플랫폼이 실제로 바뀌면 같은 트랜잭션에서 이전 지역의 랭크·시즌 최고·경기 자료를 폐기한다.
 
-앱 배포 전에 DB 마이그레이션을 적용한다. 운영 웹 프로세스가 기존 `RIOT_API_KEY`로 작업을 처리하며, 봇·브라우저에 키를 전달하지 않는다. 이전 내전 전체를 일괄 조회하지 않는다. 배포 후 새 모집을 마감해 경매를 시작할 수 있는지 먼저 확인하고, 현재 랭크와 최근 경기 집계가 비동기로 표시되는지 확인한다. Riot의 429는 모집 장애가 아니며 `Retry-After` 동안 기다린다. 한 키를 여러 웹 프로세스에서 쓰면 프로세스별 호출 예산은 공유되지 않는다. 운영은 현재의 단일 웹 프로세스를 기준으로 한다.
+앱 배포 전에 DB 마이그레이션을 적용한다. 운영 웹 프로세스가 기존 `RIOT_API_KEY`로 작업을 처리하며, 봇·브라우저에 키를 전달하지 않는다. 이전 내전 전체를 일괄 조회하지 않는다. 배포 후 새 모집을 마감해 경매를 시작할 수 있는지 먼저 확인하고, 현재 랭크와 최근 경기 집계가 비동기로 표시되는지 확인한다. Riot의 429는 모집 장애가 아니며 `Retry-After` 동안 기다린다. 한 키를 여러 웹 프로세스에서 쓰면 프로세스별 호출 예산은 공유되지 않는다. 운영은 단일 웹 프로세스를 기준으로 하며, 웹 blue-green 전환 중에만 두 프로세스가 겹친다.
 
 워커는 `riot_auction_job` 뒤에 결과(`deferred`·`retry`·`stopped`), 자료(`platform`·`rank`·`match`), 오류 코드를 기록한다. `deferred`는 호출 예산이나 동시 요청 제한 대기이며 실패 횟수를 늘리지 않는다. `stopped rank`와 `stopped match`는 해당 자료만 중단하지만 플랫폼 확인이 중단되면 두 자료를 조회할 수 없다. 계정 식별자 없이 예약 상태를 확인하려면 `SELECT rank_due_at, match_due_at, available_at FROM riot_auction_jobs ORDER BY available_at;`를 사용한다.
 

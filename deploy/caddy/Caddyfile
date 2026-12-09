@@ -38,3 +38,8 @@ monkeybot.lol {
         import {$MSM2_CADDY_HANDLER:maintenance.caddy}
     }
 }
+
+# 봇·Prometheus가 쓰는 내부 주소 web:3000이다. 호스트에 게시하지 않으며 /internal·/metrics를 허용한다.
+http://:3000 {
+    import {$MSM2_CADDY_HANDLER:maintenance.caddy}
+}

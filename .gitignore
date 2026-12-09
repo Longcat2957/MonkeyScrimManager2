@@ -28,3 +28,6 @@ vite.config.*.timestamp-*
 .vscode/
 /.github/skills/impeccable/
 /.github/hooks/impeccable.json
+
+# 운영 서버에서 web-switch.sh가 생성하는 활성 웹 색상
+/deploy/caddy/web-active

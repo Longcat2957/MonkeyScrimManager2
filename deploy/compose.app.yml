@@ -5,6 +5,39 @@ x-logging: &logging
         max-size: 10m
         max-file: '3'
 
+# 웹은 blue·green 두 색상으로 교대 배포한다. 활성 색상은 .env의 MSM2_WEB_ACTIVE이며 web-switch.sh만 바꾼다.
+x-web: &web
+    working_dir: /app/apps/web
+    command: ['node', 'build/index.js']
+    restart: unless-stopped
+    env_file:
+        - path: ${MSM2_ENV_DIR:-/etc/monkeybot}/web.env
+          format: raw
+    environment:
+        NODE_ENV: production
+        HOST: 0.0.0.0
+        PORT: '3000'
+        PROTOCOL_HEADER: x-forwarded-proto
+        BODY_SIZE_LIMIT: 70M
+        # 전환 뒤 구 색상에는 새 요청이 없으므로 긴 업로드를 끝까지 기다린다.
+        SHUTDOWN_TIMEOUT: '60'
+    depends_on:
+        postgres:
+            condition: service_healthy
+        migrate:
+            condition: service_completed_successfully
+    networks:
+        - edge
+        - data
+    healthcheck:
+        test: ['CMD', 'node', 'scripts/healthcheck.mjs']
+        interval: 10s
+        timeout: 10s
+        start_period: 20s
+        retries: 5
+    stop_grace_period: 70s
+    logging: *logging
+
 services:
     migrate:
         image: ${MSM2_MIGRATE_IMAGE:?MSM2_MIGRATE_IMAGE에 서비스 이미지를 설정해 주세요}
@@ -21,37 +54,16 @@ services:
             - data
         logging: *logging
 
-    web:
-        image: ${MSM2_WEB_IMAGE:?MSM2_WEB_IMAGE에 서비스 이미지를 설정해 주세요}
-        working_dir: /app/apps/web
-        command: ['node', 'build/index.js']
-        restart: unless-stopped
-        env_file:
-            - path: ${MSM2_ENV_DIR:-/etc/monkeybot}/web.env
-              format: raw
-        environment:
-            NODE_ENV: production
-            HOST: 0.0.0.0
-            PORT: '3000'
-            PROTOCOL_HEADER: x-forwarded-proto
-            BODY_SIZE_LIMIT: 70M
-            SHUTDOWN_TIMEOUT: '25'
-        depends_on:
-            postgres:
-                condition: service_healthy
-            migrate:
-                condition: service_completed_successfully
-        networks:
-            - edge
-            - data
-        healthcheck:
-            test: ['CMD', 'node', 'scripts/healthcheck.mjs']
-            interval: 10s
-            timeout: 10s
-            start_period: 20s
-            retries: 5
-        stop_grace_period: 35s
-        logging: *logging
+    # profile로 대기 색상이 수동 `docker compose up`에서 기동되지 않게 한다.
+    web-blue:
+        <<: *web
+        image: ${MSM2_WEB_BLUE_IMAGE:?MSM2_WEB_BLUE_IMAGE에 서비스 이미지를 설정해 주세요}
+        profiles: [web-blue]
+
+    web-green:
+        <<: *web
+        image: ${MSM2_WEB_GREEN_IMAGE:?MSM2_WEB_GREEN_IMAGE에 서비스 이미지를 설정해 주세요}
+        profiles: [web-green]
 
     bot:
         image: ${MSM2_BOT_IMAGE:?MSM2_BOT_IMAGE에 서비스 이미지를 설정해 주세요}
@@ -68,7 +80,7 @@ services:
             BOT_STATUS_PORT: '3101'
             BOT_STATUS_HOST: 0.0.0.0
         depends_on:
-            web:
+            caddy:
                 condition: service_healthy
         networks:
             - edge
@@ -101,9 +113,6 @@ services:
                   create_host_path: false
                   selinux: Z
             - prometheus-data:/prometheus
-        depends_on:
-            web:
-                condition: service_healthy
         networks:
             - edge
         stop_grace_period: 30s
@@ -155,10 +164,12 @@ services:
         environment:
             MSM2_CADDY_HANDLER: application.caddy
         depends_on:
-            web:
-                condition: service_healthy
             grafana:
                 condition: service_started
+        networks:
+            # 봇·Prometheus의 web:3000은 Caddy 내부 사이트가 활성 색상으로 전달한다.
+            edge:
+                aliases: [web]
 
 volumes:
     prometheus-data:
