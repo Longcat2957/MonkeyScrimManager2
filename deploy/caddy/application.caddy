@@ -1,8 +1,28 @@
+# 해시 자산은 web-switch.sh가 색상별로 복사한 현재·직전 릴리스 사본에서 제공한다.
+# 전환 직전에 받은 HTML이 이전 JS를 요청해도 찾을 수 있으며, 사본에 없으면 활성 웹으로 넘긴다.
+@release_asset {
+    path /_app/immutable/*
+    file {
+        root /etc/caddy/web-assets
+        try_files /blue{path} /green{path}
+    }
+}
+handle @release_asset {
+    root * /etc/caddy/web-assets
+    rewrite * {file_match.relative}
+    header Cache-Control "public, max-age=31536000, immutable"
+    file_server {
+        precompressed br gzip
+    }
+}
+
 # 기본 전송은 요청·SSE를 버퍼링하지 않으며 위조된 X-Forwarded-*를 신뢰하지 않는다.
 # 활성 웹 색상은 web-switch.sh가 쓰는 web-active를 요청마다 읽으므로 전환에 reload가 필요 없다.
-reverse_proxy {file./etc/caddy/web-active}:3000 {
-    transport http {
-        dial_timeout 5s
-        response_header_timeout 60s
+handle {
+    reverse_proxy {file./etc/caddy/web-active}:3000 {
+        transport http {
+            dial_timeout 5s
+            response_header_timeout 60s
+        }
     }
 }

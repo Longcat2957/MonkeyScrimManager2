@@ -24,9 +24,18 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
 const version = readFileSync('/version', 'utf8');
-// /slow는 구 색상 종료 시점에 진행 중인 긴 요청(업로드 등)을 흉내 낸다.
+const client = '/app/apps/web/build/client';
 const server = createServer((request, response) => {
-    if (request.url === '/slow') setTimeout(() => response.end(version), 6000);
+    // 실제 웹처럼 자기 빌드의 해시 자산만 가진다.
+    if (request.url.startsWith('/_app/immutable/')) {
+        try {
+            response.end(readFileSync(client + request.url));
+        } catch {
+            response.statusCode = 404;
+            response.end();
+        }
+    // /slow는 구 색상 종료 시점에 진행 중인 긴 요청(업로드 등)을 흉내 낸다.
+    } else if (request.url === '/slow') setTimeout(() => response.end(version), 6000);
     else response.end(version);
 });
 server.listen(3000);
@@ -48,7 +57,9 @@ ARG BASE
 FROM ${BASE}
 ARG VERSION
 COPY server.mjs health.mjs /
-RUN printf '%s\n' "$VERSION" > /version && if [ "$VERSION" = bad ]; then touch /unhealthy; fi
+RUN printf '%s\n' "$VERSION" > /version && if [ "$VERSION" = bad ]; then touch /unhealthy; fi && \
+    mkdir -p /app/apps/web/build/client/_app/immutable && \
+    printf '%s\n' "$VERSION" > "/app/apps/web/build/client/_app/immutable/$VERSION.js"
 DOCKERFILE
 base=$(sed -n 's/^ARG NODE_IMAGE=//p' "$root/Dockerfile")
 for version in "${versions[@]}"; do
@@ -59,7 +70,7 @@ image() {
     printf '%s:%s\n' "$COMPOSE_PROJECT_NAME" "$1"
 }
 
-# 운영의 compose.yml·compose.app.yml 구조를 따른다. base.yml은 공통, legacy.yml은 blue-green 이전의 단일 web이다.
+# 운영의 compose.yml·compose.app.yml 구조를 따른다.
 cat > base.yml <<YAML
 x-service: &service
     command: ['sleep', 'infinity']
@@ -90,11 +101,6 @@ web_service='
             interval: 1s
             timeout: 2s
             retries: 2'
-cat > legacy.yml <<YAML
-services:
-    web:
-        image: \${LEGACY_WEB_IMAGE}$web_service
-YAML
 cat > app.yml <<YAML
 services:
     web-blue:
@@ -119,11 +125,10 @@ printf 'web-blue\n' > repo-caddy/web-active
 docker run --rm -e MSM2_CADDY_HANDLER=application.caddy -v "$tmp/repo-caddy:/etc/caddy:ro" "$caddy_image" \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null 2>&1
 
-export BASE_TEST_IMAGE BOT_IMAGE MIGRATE_IMAGE WEB_IMAGE LEGACY_WEB_IMAGE
+export BASE_TEST_IMAGE BOT_IMAGE MIGRATE_IMAGE WEB_IMAGE
 BASE_TEST_IMAGE=$(image v1)
 BOT_IMAGE=$(image v1)
 MIGRATE_IMAGE=$(image v1)
-LEGACY_WEB_IMAGE=$(image v1)
 
 env_value() {
     sed -n "s/^$1=//p" .env | tail -n 1
@@ -140,6 +145,13 @@ snapshot() {
 }
 respond() {
     docker compose exec -T caddy wget -q -O - -T 5 http://127.0.0.1:3000/
+}
+# 해시 자산 응답 본문. 없으면 실패한다.
+asset() {
+    docker compose exec -T caddy wget -q -O - -T 5 "http://127.0.0.1:3000/_app/immutable/$1.js"
+}
+web_health() {
+    docker inspect --format '{{.State.Health.Status}}' "$(docker compose --profile "web-$1" ps --quiet "web-$1")"
 }
 
 # Caddy 내부에서 웹 전환 동안 요청을 순차로 계속 보내고 응답을 기록한다.
@@ -198,38 +210,31 @@ PY
     return "$status"
 }
 
-# 1. blue-green 이전 상태: 단일 web 서비스와 그 컨테이너 이름을 대상으로 하는 Caddy.
-printf 'COMPOSE_FILE=base.yml:legacy.yml\nMSM2_WEB_ACTIVE=\nMSM2_WEB_BLUE_IMAGE=\nMSM2_WEB_GREEN_IMAGE=\n' > .env
-docker compose up -d --wait --wait-timeout 60 postgres web
-bash "$root/deploy/web-switch.sh" --sync
-[[ "$(cat caddy/web-active)" == "$COMPOSE_PROJECT_NAME-web-1" ]]
-docker compose up -d --no-deps --wait --wait-timeout 60 caddy
-[[ "$(respond)" == v1 ]]
-
-# 2. 최초 전환: 기존 web → web-blue, 기존 컨테이너 삭제.
+# 1. 첫 배포: 활성 색상이 없으면 web-blue로 시작한다.
+printf 'COMPOSE_FILE=base.yml:app.yml\nMSM2_WEB_ACTIVE=\nMSM2_WEB_BLUE_IMAGE=\nMSM2_WEB_GREEN_IMAGE=\n' > .env
 WEB_IMAGE=$(image v2)
-apply v1 v2
+apply
 [[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(env_value COMPOSE_PROFILES)" == web-blue ]]
-[[ "$(cat caddy/web-active)" == web-blue ]]
-[[ -z "$(snapshot web)" ]]
+[[ "$(cat caddy/web-active)" == web-blue && "$(respond)" == v2 ]]
 pg=$(snapshot postgres)
 blue=$(snapshot web-blue)
 bot=$(snapshot bot)
 migration=$(snapshot migrate)
 
-# 3. 같은 릴리스 재실행: 모든 컨테이너 유지. 설정이 같은 Caddy reload도 연결을 끊지 않는다.
+# 2. 같은 릴리스 재실행: 모든 컨테이너 유지. 설정이 같은 Caddy reload도 연결을 끊지 않는다.
 apply v2 v2
 [[ "$(snapshot web-blue)" == "$blue" && "$(snapshot bot)" == "$bot" && "$(snapshot migrate)" == "$migration" ]]
 [[ "$(snapshot postgres)" == "$pg" ]]
 
-# 4. 봇만 변경: 웹 유지.
+# 3. 봇만 변경: 웹 유지.
 BOT_IMAGE=$(image v2)
 apply
 [[ "$(snapshot web-blue)" == "$blue" && "$(snapshot bot)" != "$bot" && "$(snapshot migrate)" == "$migration" ]]
 bot=$(snapshot bot)
 
-# 5. 웹 변경: web-green으로 무중단 전환, 구 색상은 정지하되 보존하고 직전 이미지를 기록.
+# 4. 웹 변경: web-green으로 무중단 전환, 구 색상은 정지하되 보존하고 직전 이미지를 기록.
 #    전환 전에 시작한 긴 요청은 구 색상 종료를 기다려 구 버전으로 끝나야 한다.
+#    전환 직전에 받은 HTML이 요청하는 직전 릴리스의 해시 자산도 계속 제공한다.
 docker compose exec -T caddy wget -q -O - -T 30 http://127.0.0.1:3000/slow > slow.log &
 slow_pid=$!
 WEB_IMAGE=$(image v3)
@@ -238,9 +243,12 @@ wait "$slow_pid"
 [[ "$(cat slow.log)" == v2 ]]
 [[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(env_value MSM2_WEB_BLUE_IMAGE)" == "$(image v2)" ]]
 [[ "$(snapshot web-blue)" == *' false' && "$(snapshot bot)" == "$bot" ]]
+[[ "$(asset v2)" == v2 && "$(asset v3)" == v3 ]]
+headers=$(docker compose exec -T caddy wget -S -q -O /dev/null http://127.0.0.1:3000/_app/immutable/v2.js 2>&1)
+[[ "${headers,,}" == *'cache-control: public, max-age=31536000, immutable'* ]]
 green=$(snapshot web-green)
 
-# 6. 새 웹 healthcheck 실패: 활성 색상·.env·Caddy 대상 유지, 요청 실패 없음.
+# 5. 새 웹 healthcheck 실패: 활성 색상·.env·Caddy 대상 유지, 요청 실패 없음.
 state_before=$(web_state)
 WEB_IMAGE=$(image bad)
 if apply v3 v3; then exit 1; fi
@@ -248,39 +256,55 @@ if apply v3 v3; then exit 1; fi
 [[ "$(snapshot web-blue)" == *' false' ]]
 [[ "$(cat caddy/web-active)" == web-green ]]
 
-# 7. 롤백: 대기 색상에 기록된 직전 이미지로 무중단 전환.
+# 6. 롤백: 대기 색상에 기록된 직전 이미지로 무중단 전환. 롤백 직전 릴리스의 자산도 남는다.
 start_load
 bash "$root/deploy/web-switch.sh" --rollback
 stop_load v3 v2
 [[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(snapshot web-green)" == *' false' ]]
+[[ "$(asset v3)" == v3 && "$(asset v2)" == v2 ]]
 WEB_IMAGE=$(image v2)
+blue=$(snapshot web-blue)
+
+# 7. 커밋 후 구 색상 정지 전에 중단된 상태: 같은 릴리스 재배포가 남은 비활성 색상을 정지한다.
+docker compose --profile web-green start web-green > /dev/null 2>&1
+[[ "$(snapshot web-green)" == *' true' ]]
+apply
+[[ "$(snapshot web-green)" == *' false' && "$(snapshot web-blue)" == "$blue" ]]
 
 # 8. 전환 중단 복구: Caddy 대상만 다른 색상으로 바뀐 채 끝났어도 다음 배포가 .env 기준으로 되돌린다.
 printf 'web-green\n' > caddy/web-active
-blue=$(snapshot web-blue)
 apply
 [[ "$(cat caddy/web-active)" == web-blue ]]
 [[ "$(respond)" == v2 && "$(snapshot web-blue)" == "$blue" ]]
 
-# 9. migration 실패: 웹·봇 유지.
+# 9. 활성 웹 unhealthy: 같은 릴리스라도 건너뛰지 않고 새 색상으로 교체한다.
+docker compose --profile web-blue exec -T web-blue touch /unhealthy
+until [[ "$(web_health blue)" == unhealthy ]]; do sleep 0.5; done
+apply v2 v2
+[[ "$(env_value MSM2_WEB_ACTIVE)" == green && "$(web_health green)" == healthy ]]
+[[ "$(snapshot web-blue)" == *' false' ]]
+green=$(snapshot web-green)
+
+# 10. migration 실패: 웹·봇 유지.
 MIGRATE_IMAGE=$(image v2)
 WEB_IMAGE=$(image v3)
 export MIGRATE_EXIT=7
 if apply; then exit 1; fi
-[[ "$(snapshot web-blue)" == "$blue" && "$(snapshot bot)" == "$bot" && "$(env_value MSM2_WEB_ACTIVE)" == blue ]]
+[[ "$(snapshot web-green)" == "$green" && "$(snapshot bot)" == "$bot" && "$(env_value MSM2_WEB_ACTIVE)" == green ]]
 
-# 10. migration 재시도: migration만 교체.
+# 11. migration 재시도: migration만 교체.
 MIGRATE_EXIT=0
 WEB_IMAGE=$(image v2)
 apply
-[[ "$(snapshot migrate)" != "$migration" && "$(snapshot web-blue)" == "$blue" && "$(snapshot bot)" == "$bot" ]]
+[[ "$(snapshot migrate)" != "$migration" && "$(snapshot web-green)" == "$green" && "$(snapshot bot)" == "$bot" ]]
 migration=$(snapshot migrate)
 
-# 11. 공통 변경: 세 서비스 모두 교체, DB 유지.
+# 12. 공통 변경: 세 서비스 모두 교체, DB 유지. 해시 자산은 현재·직전 릴리스만 남는다.
 WEB_IMAGE=$(image v1)
 BOT_IMAGE=$(image v1)
 MIGRATE_IMAGE=$(image v1)
 apply v2 v1
 [[ "$(snapshot migrate)" != "$migration" && "$(snapshot bot)" != "$bot" && "$(snapshot postgres)" == "$pg" ]]
-[[ "$(env_value MSM2_WEB_ACTIVE)" == green ]]
-printf '최초 전환·웹 무중단 전환·진행 중 요청 유지·실패 시 유지·롤백·중단 복구·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'
+[[ "$(env_value MSM2_WEB_ACTIVE)" == blue && "$(asset v1)" == v1 && "$(asset v2)" == v2 ]]
+if asset v3 > /dev/null 2>&1; then exit 1; fi
+printf '첫 배포·웹 무중단 전환·진행 중 요청과 직전 자산 유지·실패 시 유지·롤백·잔여 색상 정리·중단 복구·unhealthy 교체·봇 단독·공통 변경·마이그레이션 실패와 재시도·동일 릴리스 검증 통과\n'

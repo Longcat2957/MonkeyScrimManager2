@@ -33,9 +33,17 @@ blue-green은 `web-blue`·`web-green` 두 서비스를 두고 Caddy가 명시적
 - 요청마다 파일을 읽는 방식으로 바꾼 뒤 5회 반복 실행(전환 25회, 약 10만 건)에서 실패 0건이었다. 설정이 같은 `caddy reload`는 아무것도 바꾸지 않으며 부하 중에도 실패가 없었다.
 - Docker Compose 5.8.1과 운영 VPS와 같은 5.1.1(공식 릴리스, sha256 확인)에서 전체 검증이 통과했다. profile이 꺼진 서비스의 명시적 `up`·`stop`, `COMPOSE_PROFILES`에 따른 기동 범위, 셸 변수의 `.env` 우선, `compose.yml` 목록형 `networks`와 별칭 맵의 병합을 포함한다. `config --hash`는 profile이 꺼진 서비스에 `--profile`이 필요하다.
 
-## 반영 전 확인
+## 운영 반영
 
-2026-12-09에 운영 VPS에서 nginx 컨테이너 없음, 기존 웹 `monkeybot-web-1`(메모리 약 71MiB)과 가용 메모리 1.8GiB, `.env`의 `MSM2_WEB_IMAGE`만 있고 `MSM2_WEB_ACTIVE`가 없는 최초 전환 전 상태를 확인했다.
+2026-12-09 07:12 UTC에 `1c936da`를 배포해 단일 `web`에서 `web-blue`로 최초 전환했다. 웹 이미지가 이관 전과 같아 두 색상의 이미지 값도 같은 digest다. Caddy는 이때 한 번 재생성됐다.
 
-1. 첫 배포는 Caddy를 한 번 재생성하므로 접속이 적은 시간에, 진행 중인 전체 로직 테스트의 수정 사항과 함께 반영한다.
-2. 첫 배포 뒤 활성 색상, 기존 `web` 컨테이너 삭제, 공개·비공개 경로, Prometheus 수집, 봇 내부 API 호출을 확인한다. 이후 최초 전환 분기(`web-switch.sh`의 기존 `web` 컨테이너 처리, `deploy.sh`의 `MSM2_WEB_IMAGE` 정리)를 후속 커밋으로 삭제한다.
+## 반영 후 리뷰 수정
+
+| 지적 | 처리 |
+| --- | --- |
+| 전환 직후 이전 HTML이 요청하는 이전 JS(앱 entry 포함)가 새 이미지에 없다 | 전환 전에 두 색상의 `/_app/immutable`을 `caddy/web-assets/<색상>`에 복사하고 Caddy가 먼저 제공한다. 실제 빌드의 brotli 압축본·`Cache-Control`·Content-Type을 확인했다 |
+| 커밋 후 구 색상 정지 전에 중단되면 같은 릴리스 재배포가 두 웹을 모두 남긴다 | 건너뛸 때 실행 중인 비활성 색상을 정지한다 |
+| unhealthy 활성 웹도 같은 릴리스 재배포를 통과한다 | healthy일 때만 건너뛰고, 아니면 새 색상으로 교체한다 |
+| 최초 이관의 롤백 대상과 봇 DNS가 이관 전 웹을 가리킬 수 있다 | 운영 이관이 끝나 해당 분기를 삭제했다. 이관 때의 겹침은 같은 이미지라 영향이 없었다 |
+
+각 지적은 [선택 배포 검증](../scripts/verify_selective_deployment.sh)의 케이스로 재현하고 수정 후 통과를 확인했다. 해시 자산 케이스는 수정 전 코드에서 실패했다.
