@@ -17,6 +17,7 @@ import {
 import { DomainError } from '../errors.ts';
 import { enqueueAuctionJobs } from '../riot/auction-cache.ts';
 import { byCandidateName, orderAuctionCandidates } from './auction-order.ts';
+import { readCaptainRecords } from '../stats/captain-records.ts';
 import { readAuctionPriceHistory } from './auction-prices.ts';
 import {
     auctionTargetProfile,
@@ -162,7 +163,7 @@ export async function getAuction(
         db,
         actor,
         guildId,
-        async (tx) => {
+        async (tx, _user, guild) => {
             const row = await findScrim(tx, guildId, scrimId);
             if (!row) throw new DomainError('NOT_FOUND', '내전을 찾을 수 없어요');
             if (row.formationMethod !== 'auction')
@@ -184,6 +185,20 @@ export async function getAuction(
                 guildId
             );
             const players = publicFormationPlayers(rawPlayers, identities);
+            const status = state.auction?.status ?? 'setup';
+            let captainRecords: AuctionView['captainRecords'];
+            if (status === 'setup') {
+                const assigned = new Set(state.teams.map((team) => team.captainId));
+                const candidates =
+                    guild.isAdmin && row.status === 'preparing'
+                        ? rawPlayers
+                        : rawPlayers.filter((player) => assigned.has(player.participantId));
+                const userIds = candidates.flatMap((player) => (player.userId ? [player.userId] : []));
+                const records = await readCaptainRecords(tx, guildId, { userIds });
+                captainRecords = Object.fromEntries(
+                    [...records].map(([id, record]) => [identities.get(id)!.userId, record])
+                );
+            }
             const pick = (id: string) => players.find((player) => player.participantId === id);
             const openLot = state.open ? (pick(state.open.scrimParticipantId) ?? null) : null;
             const openParticipant = openLot
@@ -194,7 +209,8 @@ export async function getAuction(
                 ? await readAuctionPriceHistory(tx, guildId, [openParticipant.userId], row.id)
                 : [];
             return {
-                status: state.auction?.status ?? 'setup',
+                status,
+                captainRecords,
                 canRevert:
                     row.status === 'preparing' &&
                     state.auction?.status === 'in_progress' &&

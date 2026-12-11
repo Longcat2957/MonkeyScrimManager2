@@ -17,6 +17,7 @@ import type {
 import { mockAvatarUrl } from './avatar.ts';
 import { mockLatency } from './latency.ts';
 import { mockUser } from './session.ts';
+import { mockPlayers } from './ranking.ts';
 import { mockScrimPlayers } from './scrim-players.ts';
 import {
     cancelMockAuctionResults,
@@ -65,18 +66,37 @@ const POSITION_SETS: LolPosition[][] = [
     ['bot', 'mid']
 ];
 
-// 목록 행·요약에서 상태 표현을 확인할 수 있도록 참가자 상태를 순서대로 배정한다.
+// 같은 선수의 팀장·유상 낙찰·0P 낙찰·수동 배정 사례를 개인 기록과 경매 복기에서 함께 본다.
+const featuredPlayer = mockPlayers.find((player) => player.userId === 'u06')!;
+const featuredSeats: Record<string, number> = {
+    devScrim002: 1,
+    devScrim005: 19,
+    devScrim009: 4,
+    devScrimPast01: 1,
+    devScrimPast02: 1,
+    devScrimPast03: 9,
+    devScrimPast04: 7,
+    devScrimPast06: 6,
+    devScrimPast07: 8,
+    devScrimPast08: 4
+};
+
 function participants(scrimId: string, statuses: RegistrationStatus[]): MockParticipant[] {
-    return statuses.map((status, index) => ({
-        registrationId: `${scrimId}-r${index + 1}`,
-        ...mockScrimPlayers[index]!,
-        riotId: index % 3 === 0 ? `${mockScrimPlayers[index]!.displayName}#KR${index + 1}` : null,
-        riotAccountId: `${scrimId}-acc${index + 1}`,
-        positions: POSITION_SETS[index % POSITION_SETS.length]!,
-        status,
-        registeredAt: new Date(Date.UTC(2026, 9, 20, 3, index * 7)).toISOString(),
-        mmr: mockMmr(index)
-    }));
+    return statuses.map((status, index) => {
+        const { userId, displayName } =
+            featuredSeats[scrimId] === index ? featuredPlayer : mockScrimPlayers[index]!;
+        return {
+            registrationId: `${scrimId}-r${index + 1}`,
+            userId,
+            displayName,
+            riotId: index % 3 === 0 ? `${displayName}#KR${index + 1}` : null,
+            riotAccountId: `${scrimId}-acc${index + 1}`,
+            positions: POSITION_SETS[index % POSITION_SETS.length]!,
+            status,
+            registeredAt: new Date(Date.UTC(2026, 9, 20, 3, index * 7)).toISOString(),
+            mmr: mockMmr(index)
+        };
+    });
 }
 
 const MMR_POSITIONS: LolPosition[] = ['top', 'jungle', 'mid', 'bot', 'support'];
@@ -267,7 +287,7 @@ const scrims: MockScrim[] = [
             scheduledAt: scheduled.toISOString(),
             teamCount: 2,
             reserveCapacity: 0,
-            formationMethod: index < 2 ? 'auction' : status === 'cancelled' ? null : 'manual',
+            formationMethod: status === 'cancelled' ? null : index < 8 ? 'auction' : 'manual',
             hardFearless: index % 2 === 0,
             canManage: false,
             createdAt: new Date(scheduled.getTime() - 7 * 86_400_000).toISOString(),

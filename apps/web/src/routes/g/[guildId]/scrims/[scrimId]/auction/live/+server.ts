@@ -1,6 +1,6 @@
 import { dev } from '$app/env';
 import { error, json } from '@sveltejs/kit';
-import { getMockAuction } from '#lib/mocks/teams.ts';
+import { getMockAuctionForPage } from '#lib/mocks/auction-ledger.ts';
 import { findMockScrim } from '#lib/mocks/scrims.ts';
 import { findMockGuild } from '#lib/mocks/session.ts';
 import { getDb } from '#lib/server/db/index.ts';
@@ -33,7 +33,7 @@ export const GET: RequestHandler = async ({ params, locals, setHeaders }) => {
                 preview ? Promise.resolve([]) : getChampionPreferenceCatalog(version).catch(() => [])
             ]);
             auction = preview
-                ? await getMockAuction(params.guildId, params.scrimId, champion)
+                ? await getMockAuctionForPage(params.guildId, params.scrimId, champion)
                 : await getAuction(
                       getDb(),
                       locals.actor,

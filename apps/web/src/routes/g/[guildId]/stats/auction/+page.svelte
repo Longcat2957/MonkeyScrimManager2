@@ -6,6 +6,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import SeasonSelector from '#lib/components/common/SeasonSelector.svelte';
     import SectionState from '#lib/components/common/SectionState.svelte';
+    import CaptainStandings from '#lib/components/stats/CaptainStandings.svelte';
     import AuctionReplay from '#lib/components/stats/AuctionReplay.svelte';
     import { formatSchedule } from '#lib/features/labels.ts';
     import type { PageProps } from './$types';
@@ -93,6 +94,9 @@
     {#if !data.archive.total}
         <SectionState state="empty" message="이 시즌에는 완료된 경매가 없어요." />
     {:else}
+        {#key data.selectedSeasonId}
+            <CaptainStandings captains={data.captains} />
+        {/key}
         <div class="grid min-w-0 items-start gap-7 @min-[63rem]:grid-cols-[minmax(0,2fr)_minmax(17rem,1fr)]">
             <section
                 id="price-index"

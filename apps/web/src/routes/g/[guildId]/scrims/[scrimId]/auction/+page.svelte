@@ -168,6 +168,7 @@
             contextKey={data.scrim.id}
             teams={auction.teams}
             players={auction.players}
+            captainRecords={auction.captainRecords}
             editable={data.can.manage}
             {refreshAction}
         />

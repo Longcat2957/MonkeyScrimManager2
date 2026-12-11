@@ -299,7 +299,8 @@ test('비공개 경매 후보도 내부 사용자로 과거 전적을 읽고 낙
     assert.equal(after.openLot!.userId, target!.publicId);
     assert.equal(after.openLot!.displayName, '비공개 사용자');
     assert.equal(after.openLot!.iconUrl, null);
-    assert.deepEqual(after.openProfile, before.openProfile);
+    // 비공개 전환 뒤에도 내전 전적은 유지하며 외부 Riot 전적은 조회 대기 상태까지 숨긴다.
+    assert.deepEqual(after.openProfile, { ...before.openProfile, riot: null });
     assert.equal(after.openProfile!.summary?.games, 1);
     await awardAuctionLot(
         f.db,

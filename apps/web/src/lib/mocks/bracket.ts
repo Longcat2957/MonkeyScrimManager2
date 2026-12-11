@@ -31,6 +31,13 @@ const cancelledStates = new Map<string, BracketState[]>();
 // 이미 진행·종료된 조회용 내전의 경기 결과. 자리 순서대로 팀을 놓은 뒤 적용한다.
 const RESULTS: Record<string, Record<string, Partial<BracketMatch>>> = {
     devScrim004: { final: { scoreA: 1, scoreB: 1, status: 'in_progress', matchId: 'devMatch001' } },
+    devScrimPast01: { final: { scoreA: 2, scoreB: 1, status: 'completed', winner: 'a' } },
+    devScrimPast02: { final: { scoreA: 0, scoreB: 2, status: 'completed', winner: 'b' } },
+    devScrimPast03: { final: { scoreA: 1, scoreB: 2, status: 'completed', winner: 'b' } },
+    devScrimPast04: { final: { scoreA: 2, scoreB: 1, status: 'completed', winner: 'a' } },
+    devScrimPast06: { final: { scoreA: 2, scoreB: 0, status: 'completed', winner: 'a' } },
+    devScrimPast07: { final: { scoreA: 0, scoreB: 2, status: 'completed', winner: 'b' } },
+    devScrimPast08: { final: { scoreA: 2, scoreB: 1, status: 'completed', winner: 'a' } },
     devScrim005: {
         'semi-1': { scoreA: 2, scoreB: 0, status: 'completed', winner: 'a', matchId: 'devMatch002' },
         'semi-2': { scoreA: 1, scoreB: 2, status: 'completed', winner: 'b', matchId: 'devMatch003' },

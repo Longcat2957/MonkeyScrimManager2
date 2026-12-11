@@ -1,7 +1,8 @@
 import { dev } from '$app/env';
 import { error } from '@sveltejs/kit';
 import { priceSummary, type LedgerAuction, type LedgerPerson } from '#lib/features/stats/auction-ledger.ts';
-import { getMockAuctionLedger } from '#lib/mocks/auction-ledger.ts';
+import { readCaptainRecords } from '#lib/server/stats/captain-records.ts';
+import { getMockAuctionLedger, getMockCaptainStandings } from '#lib/mocks/auction-ledger.ts';
 import { mockAvatarUrl } from '#lib/mocks/avatar.ts';
 import { findMockPlayer } from '#lib/mocks/players.ts';
 import { findMockGuild } from '#lib/mocks/session.ts';
@@ -99,6 +100,17 @@ function playerLedger(auctions: LedgerAuction[], playerId: string) {
     receipts.sort((a, b) => (b.acquiredAt ?? '').localeCompare(a.acquiredAt ?? ''));
     return {
         receipts,
+        manualCount: receipts.filter((entry) => entry.price === null).length,
+        freeCount: receipts.filter((entry) => entry.price === 0).length,
+        captainBudget: teams
+            .filter((team) => team.captain?.id === playerId)
+            .reduce(
+                (total, team) => ({
+                    budget: total.budget + team.budget,
+                    spent: total.spent + team.spent
+                }),
+                { budget: 0, spent: 0 }
+            ),
         prices: priceSummary(receipts.map(({ price }) => price)),
         teams,
         repeated: [...recruits.values()]
@@ -117,10 +129,13 @@ export const load: PageServerLoad = async ({ parent, params, url, locals }) => {
             const selection = mockRecordSeasons(season);
             const mock = findMockPlayer(guildId, userId);
             if (!mock) error(404, '사용자를 찾을 수 없습니다.');
+            const auctions = getMockAuctionLedger(guildId, mock.userId);
+            const captains = await getMockCaptainStandings(guildId, auctions);
             return {
+                captain: captains.find((captain) => captain.id === mock.userId) ?? null,
                 ...selection,
                 player: { name: mock.displayName, iconUrl: mockAvatarUrl(mock.userId) },
-                ...playerLedger(getMockAuctionLedger(guildId, mock.userId), mock.userId)
+                ...playerLedger(auctions, mock.userId)
             };
         }
         return await readRecordPlayer(
@@ -131,7 +146,16 @@ export const load: PageServerLoad = async ({ parent, params, url, locals }) => {
             async (tx, internalId, identity) => {
                 const selection = await selectRecordSeason(tx, guildId, season);
                 const auctions = await getAuctionLedger(tx, guildId, selection.selectedSeasonId, internalId);
+                const captain = selection.selectedSeasonId
+                    ? (
+                          await readCaptainRecords(tx, guildId, {
+                              seasonId: selection.selectedSeasonId,
+                              userIds: [internalId]
+                          })
+                      ).get(internalId)
+                    : null;
                 return {
+                    captain: captain ?? null,
                     ...selection,
                     player: { name: publicDisplayName(identity), iconUrl: identity.avatarUrl },
                     ...playerLedger(auctions, identity.userId)

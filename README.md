@@ -13,6 +13,7 @@ pnpm dev
 ```
 
 - [모집·참가자 개발 화면](http://localhost:5173/g/devGuild001/scrims/devScrim001)은 DB나 Discord 로그인 없이 디자인을 확인할 수 있다. 개발 샘플과 실제 서버 데이터는 분리한다.
+- [경매 팀장 전적](http://localhost:5173/g/devGuild001/stats/auction)과 [팀장 후보 선택](http://localhost:5173/g/devGuild001/scrims/devScrim002/auction)에서 후보를 서로 다른 팀에 배정해 시리즈·세트 승률과 이력 없음 상태를 확인할 수 있다. [개인 경매 샘플](http://localhost:5173/g/devGuild001/players/u06/auction)에는 같은 사용자의 팀장 전적과 유상·0P 낙찰, 수동 배정이 함께 있다.
 - 실제 서버에 연결할 때는 [웹 환경 변수 예제](apps/web/.env.example)를 `apps/web/.env`로 복사하고 PostgreSQL·Discord·Riot 값을 설정한다. 기존 `.env`는 덮어쓰지 않는다.
 - `pnpm db:migrate`는 `DATABASE_URL`이 가리키는 DB를 변경한다. 적용 대상을 먼저 확인한다. 봇 설정과 명령 등록은 [Discord 봇](docs/bot.md)을 따른다.
 

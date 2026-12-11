@@ -14,6 +14,8 @@
     } from '#lib/features/scrims/formation.ts';
     import { postAction } from '#lib/ui/actions.ts';
     import { confirm } from '#lib/ui/confirm.ts';
+    import type { CaptainRecord } from '#lib/features/stats/captain-records.ts';
+    import TeamCaptainRecord from './TeamCaptainRecord.svelte';
     import CaptainPinball from './CaptainPinball.svelte';
     import ChangeMethodButton from './ChangeMethodButton.svelte';
 
@@ -21,11 +23,12 @@
         contextKey: string;
         teams: AuctionTeamView[];
         players: FormationPlayer[];
+        captainRecords?: Record<string, CaptainRecord>;
         editable: boolean;
         refreshAction?: Snippet;
     };
 
-    let { contextKey, teams, players, editable, refreshAction }: Props = $props();
+    let { contextKey, teams, players, captainRecords = {}, editable, refreshAction }: Props = $props();
 
     // 같은 내전을 다시 조회해도 저장하지 않은 팀장·포인트 입력은 유지한다.
     const fromTeams = () => ({
@@ -292,7 +295,7 @@
         {/if}
 
         <section aria-label="팀 설정" class="min-h-0 bg-surface-2">
-            <div class="grid min-h-0 content-start gap-2 p-2 min-[23rem]:grid-cols-2">
+            <div class="grid min-h-0 content-start items-start gap-2 p-2 min-[23rem]:grid-cols-2">
                 {#each teams as team, index (team.id)}
                     {@const captain = playerOf(captains[index] ?? null)}
                     {@const pointsError = parsed[index] === null ? '1 이상의 정수를 입력해 주세요' : ''}
@@ -335,6 +338,10 @@
                                     </p>
                                 </div>
                             </div>
+                            <TeamCaptainRecord
+                                record={captain.userId ? captainRecords[captain.userId] : undefined}
+                                identifiable={Boolean(captain.userId)}
+                            />
                         {:else}
                             <p
                                 class="flex min-h-10 items-center justify-center rounded-form border border-dashed border-line-strong/60 bg-surface-2 text-ui text-muted"

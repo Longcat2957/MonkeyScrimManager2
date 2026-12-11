@@ -1,7 +1,10 @@
 import { dev } from '$app/env';
 import { error } from '@sveltejs/kit';
 import { priceSummary, type LedgerAuction, type LedgerPerson } from '#lib/features/stats/auction-ledger.ts';
-import { getMockAuctionLedger } from '#lib/mocks/auction-ledger.ts';
+import { compareCaptains } from '#lib/features/stats/captain-records.ts';
+import { readCaptainRecords } from '#lib/server/stats/captain-records.ts';
+import { readPublicIdentities } from '#lib/server/accounts/public-identity.ts';
+import { getMockAuctionLedger, getMockCaptainStandings } from '#lib/mocks/auction-ledger.ts';
 import { findMockGuild } from '#lib/mocks/session.ts';
 import { getDb } from '#lib/server/db/index.ts';
 import { routeError } from '#lib/server/http.ts';
@@ -136,16 +139,38 @@ export const load: PageServerLoad = async ({
     const season = url.searchParams.get('season');
     try {
         if (dev && findMockGuild(guildId)) {
+            const auctions = getMockAuctionLedger(guildId);
             return {
+                captains: (await getMockCaptainStandings(guildId, auctions)).sort(compareCaptains),
                 ...mockRecordSeasons(season),
-                ...ledgerPage(getMockAuctionLedger(guildId), url.searchParams)
+                ...ledgerPage(auctions, url.searchParams)
             };
         }
-        const { seasons, auctions } = await readGuild(getDb(), locals.actor, guildId, async (tx) => {
-            const seasons = await selectRecordSeason(tx, guildId, season);
-            return { seasons, auctions: await getAuctionLedger(tx, guildId, seasons.selectedSeasonId) };
-        });
-        return { ...seasons, ...ledgerPage(auctions, url.searchParams) };
+        const { seasons, auctions, captains } = await readGuild(
+            getDb(),
+            locals.actor,
+            guildId,
+            async (tx) => {
+                const seasons = await selectRecordSeason(tx, guildId, season);
+                const seasonId = seasons.selectedSeasonId;
+                if (!seasonId) return { seasons, auctions: [], captains: [] };
+                const records = await readCaptainRecords(tx, guildId, { seasonId });
+                const identities = await readPublicIdentities(tx, [...records.keys()], guildId);
+                const captains = [...records]
+                    .map(([id, record]) => {
+                        const person = identities.get(id)!;
+                        return {
+                            ...record,
+                            id: person.userId,
+                            name: person.displayName,
+                            avatarUrl: person.avatarUrl
+                        };
+                    })
+                    .sort(compareCaptains);
+                return { seasons, captains, auctions: await getAuctionLedger(tx, guildId, seasonId) };
+            }
+        );
+        return { ...seasons, captains, ...ledgerPage(auctions, url.searchParams) };
     } catch (cause) {
         routeError(cause);
     }

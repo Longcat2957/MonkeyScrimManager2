@@ -10,7 +10,6 @@ import {
     awardMockLot,
     confirmMockAuctionFormation,
     drawMockLot,
-    getMockAuction,
     passMockLot,
     reopenMockAuctionSetup,
     resetMockAuction,
@@ -19,6 +18,7 @@ import {
     saveMockAuctionSetup,
     startMockAuction
 } from '#lib/mocks/teams.ts';
+import { getMockAuctionForPage } from '#lib/mocks/auction-ledger.ts';
 import { clearMockFormationMethod } from '#lib/mocks/workflow.ts';
 import { championResolver } from '#lib/server/ddragon/champions.ts';
 import {
@@ -94,7 +94,11 @@ export const load: PageServerLoad = async ({ parent, params, depends, locals }) 
     }
 
     const version = await latestDataDragonVersion();
-    const auction = await getMockAuction(params.guildId, params.scrimId, await championResolver(version));
+    const auction = await getMockAuctionForPage(
+        params.guildId,
+        params.scrimId,
+        await championResolver(version)
+    );
     if (!auction) error(404, '내전을 찾을 수 없습니다.');
     return { scrim, auction, can: { manage: scrim.canManage && scrim.status === 'preparing' } };
 };
