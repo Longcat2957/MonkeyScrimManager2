@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, type Snippet } from 'svelte';
+    import { flushSync, onMount, untrack, type Snippet } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import Spinner from '#lib/components/common/Spinner.svelte';
@@ -11,6 +11,13 @@
     import { page } from '$app/state';
     import { bracketPath } from '#lib/features/scrims/paths.ts';
     import { confirm } from '#lib/ui/confirm.ts';
+    import { markChange } from '#lib/ui/mark-change.svelte.ts';
+    import {
+        auctionScene,
+        isPool,
+        teamPlace,
+        type AuctionScene
+    } from '#lib/features/scrims/auction-motion.ts';
     import AuctionCandidateCard from './AuctionCandidateCard.svelte';
     import AuctionTeamCard from './AuctionTeamCard.svelte';
     import CandidateListDialog from './CandidateListDialog.svelte';
@@ -18,18 +25,26 @@
     import { DragState } from './drag.svelte.ts';
 
     let {
-        auction,
+        auction: incoming,
         manager,
         refreshAction,
-        refreshing = false
-    }: { auction: AuctionView; manager: boolean; refreshAction?: Snippet; refreshing?: boolean } = $props();
+        refreshing = false,
+        refreshEpoch = 0
+    }: {
+        auction: AuctionView;
+        manager: boolean;
+        refreshAction?: Snippet;
+        refreshing?: boolean;
+        // 열람자의 자동 갱신이 멈췄다가 다시 시작될 때마다 늘어난다. 그 사이의 변화는 장면으로 재생하지 않는다.
+        refreshEpoch?: number;
+    } = $props();
 
     const postAction = actionPoster();
     // 체험 화면은 편성 확정 뒤 다음 단계를 직접 보여 주고, 방식·팀장 재설정 같은 앞 단계 복귀는 제공하지 않는다.
     const local = Boolean(localActions());
 
     // 입찰가를 조정할 때마다 다시 차는 진행자용 타이머다. 결과를 강제하지 않는 안내용이다.
-    const TIMER_MS = 10_000;
+    const TIMER_MS = 9_000;
 
     let bids = $state<Record<string, string>>({});
     let busy = $state(false);
@@ -37,6 +52,131 @@
     let now = $state(Date.now());
     let listOpen = $state(false);
     let candidateHeight = $state(0);
+    // 넓은 화면에서 후보가 빠져도 매물 칸 높이를 유지해 아래 후보 현황이 튀지 않게 한다.
+    let slotHeight = $state(0);
+    let lotHeight = $state(0);
+    // 마지막으로 입찰가가 실제로 바뀐 팀이다. 우세가 아니라 방금 부른 팀을 뜻한다.
+    let bidder = $state<string | null>(null);
+
+    // 화면에 그린 경매 상태. 들어온 상태와 달라지면 선수 말 하나의 이동으로 설명할 수 있을 때만 장면을 재생한다.
+    let auction = $state.raw(untrack(() => incoming));
+    let scene = $state.raw<AuctionScene | null>(null);
+    let flight = $state(false);
+    // 공유 화면 시청자를 위한 유일한 거래 기록. 다음 호명·되돌리기·초기화 때 해제된다.
+    let latest = $state.raw<{ participantId: string; teamId: string } | null>(null);
+    let board: HTMLElement;
+    let active: ViewTransition | undefined;
+    let waiting = false;
+    // 시작 전 장면 위로 더 새로운 상태가 오면, 그 장면의 이동은 최신 상태와 맞지 않으므로 장면 없이 그린다.
+    let stale = false;
+    let seenEpoch = untrack(() => refreshEpoch);
+
+    $effect.pre(() => {
+        const next = incoming;
+        const epoch = refreshEpoch;
+        untrack(() => present(next, epoch));
+    });
+
+    function commit(next: AuctionView, change: AuctionScene | null, moving: boolean) {
+        auction = next;
+        scene = change;
+        flight = moving;
+        latest =
+            change && change.to.startsWith('team:')
+                ? { participantId: change.participantId, teamId: change.to.slice(5) }
+                : null;
+    }
+
+    const token = (participantId: string) =>
+        board?.querySelector<HTMLElement>(`[data-token="${CSS.escape(participantId)}"]`) ?? null;
+
+    // 도착 자리가 뷰포트나 명단 스크롤 밖이면 날아가지 않는다. 화면을 강제로 스크롤하지 않는다.
+    function visible(node: HTMLElement) {
+        const rect = node.getBoundingClientRect();
+        const list = node.closest('ul')?.getBoundingClientRect() ?? rect;
+        return rect.top >= Math.max(0, list.top) - 1 && rect.bottom <= Math.min(innerHeight, list.bottom) + 1;
+    }
+
+    function present(next: AuctionView, epoch: number) {
+        if (next === auction) return;
+        const resumed = epoch !== seenEpoch;
+        seenEpoch = epoch;
+        // 장면이 시작 전이면 그 장면을 건너뛴다. 건너뛴 장면의 갱신은 가장 최신 상태를 그린다.
+        if (waiting) {
+            stale = true;
+            active?.skipTransition();
+            return;
+        }
+        active?.skipTransition();
+        const { moved, scene: change } = auctionScene(auction, next);
+        if (!moved) {
+            auction = next;
+            return;
+        }
+        // 호명·재경매는 카드가 스스로 등장한다. 이전 화면을 캡처할 필요가 없어 모든 브라우저에서 같은 장면을 본다.
+        if (change && change.to === 'lot' && isPool(change.from) && !resumed && !document.hidden) {
+            commit(next, change, false);
+            return;
+        }
+        const motion =
+            change &&
+            !resumed &&
+            !document.hidden &&
+            typeof document.startViewTransition === 'function' &&
+            !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!motion) {
+            commit(next, resumed || document.hidden ? null : change, false);
+            return;
+        }
+
+        // 출발 자리의 초상과 매물 카드만 캡처한다. 나머지 보드는 살아 있는 화면이라 조작이 막히지 않는다.
+        const named: HTMLElement[] = [];
+        const name = (node: HTMLElement | null, value: string) => {
+            if (!node) return;
+            node.style.viewTransitionName = value;
+            named.push(node);
+        };
+        const clear = () => {
+            for (const node of named.splice(0)) node.style.removeProperty('view-transition-name');
+        };
+        // 날아가는 말의 빛은 장면의 결과색을 쓴다. View Transition 의사 요소는 루트의 변수를 이어받는다.
+        document.documentElement.style.setProperty('--token-glow', `var(--color-${change.tone})`);
+        const origin = token(change.participantId);
+        name(origin, 'auction-token');
+        if (change.from === 'lot') name(board.querySelector('[data-lot-card]'), 'auction-lot');
+        waiting = true;
+        stale = false;
+        const transition = document.startViewTransition(() => {
+            waiting = false;
+            clear();
+            const current = active === transition && !stale;
+            flushSync(() =>
+                commit(
+                    untrack(() => incoming),
+                    current ? change : null,
+                    current && Boolean(origin)
+                )
+            );
+            if (!current) return;
+            const target = token(change.participantId);
+            if (target && change.to.startsWith('team:') && !visible(target)) {
+                transition.skipTransition();
+                return;
+            }
+            name(target, 'auction-token');
+            if (change.to === 'lot') name(board.querySelector('[data-lot-card]'), 'auction-lot');
+        });
+        active = transition;
+        void transition.ready.catch(() => {});
+        void transition.finished
+            .finally(() => {
+                clear();
+                if (active !== transition) return;
+                active = undefined;
+                document.documentElement.style.removeProperty('--token-glow');
+            })
+            .catch(() => {});
+    }
 
     const live = $derived(auction.status === 'in_progress');
     const controls = $derived(manager && live);
@@ -76,13 +216,21 @@
         timerStart = Date.now();
     });
 
+    $effect(() => {
+        if (open && slotHeight) lotHeight = slotHeight;
+    });
+
     // 새 후보에게 이전 후보의 입찰가를 적용하지 않는다. 같은 후보의 재조회에는 입력을 유지한다.
     $effect(() => {
         void lotKey;
         bids = {};
+        bidder = null;
     });
 
+    // 첫 기록은 그대로 두고, 이후 새로 생긴 기록 행만 한 번 강조한다.
+    let mounted = $state(false);
     onMount(() => {
+        mounted = true;
         const interval = setInterval(() => (now = Date.now()), 200);
         return () => clearInterval(interval);
     });
@@ -95,11 +243,17 @@
                 ...fields,
                 ...(auction.openLotId ? { lotId: auction.openLotId } : {})
             });
+            // 장면이 화면을 갱신한 뒤에 다음 조작을 받는다. 장면이 끝나기를 기다리지는 않는다.
+            await active?.updateCallbackDone.catch(() => {});
             if (message) toast.error(message);
-            else if (!local && auction.status === 'completed')
+            else if (!local && incoming.status === 'completed') {
+                // 마지막 영입 장면과 완성된 명단을 보여 준 뒤 대진으로 넘어간다.
+                await active?.finished.catch(() => {});
+                await new Promise((resolve) => setTimeout(resolve, 1050));
                 await goto(
                     bracketPath({ guildId: page.params.guildId!, scrimId: page.params.scrimId! }, 'ready')
                 );
+            }
             return !message;
         } finally {
             busy = false;
@@ -159,12 +313,13 @@
 </script>
 
 <section
+    bind:this={board}
     aria-labelledby="auction-board"
     aria-busy={busy || refreshing}
     class="auction-board flex w-full min-w-0 flex-col gap-2"
     style:--candidate-height={`${open ? candidateHeight : 0}px`}
 >
-    <header class="page-head border-b border-line pb-2">
+    <header class="page-head">
         <div class="flex shrink-0 items-center gap-2">
             <h2 id="auction-board" class="text-lg font-bold tracking-tight">경매</h2>
             <StatusTag text={STATUS[auction.status].text} state={STATUS[auction.status].state} />
@@ -181,12 +336,6 @@
             {/if}
         </div>
     </header>
-
-    {#if controls}
-        <p class="text-ui leading-relaxed text-ink-2">
-            입찰가를 바꾸면 10초를 다시 세며, 낙찰·유찰은 직접 결정해요.
-        </p>
-    {/if}
 
     <!-- 작업판: 왼쪽 현재 매물·후보 현황, 오른쪽 팀 패널. 1px 경계로 붙는다. -->
     <div
@@ -228,11 +377,17 @@
                         </div>
                     </div>
 
-                    <div class="contents xl:flex xl:flex-col xl:overflow-clip xl:p-2">
+                    <div
+                        class="contents xl:flex xl:flex-col xl:overflow-clip xl:p-2"
+                        bind:clientHeight={slotHeight}
+                        style:--lot-height={lotHeight ? `${lotHeight}px` : undefined}
+                    >
                         {#if open}
                             {#key lotKey}
                                 <AuctionCandidateCard
                                     player={open}
+                                    retry={scene?.from === 'unsold' && scene.to === 'lot' && !scene.revert}
+                                    entrance={scene?.to === 'lot' && isPool(scene.from)}
                                     profile={auction.openProfile}
                                     {now}
                                     price={auction.openPriceHistory}
@@ -249,22 +404,27 @@
                                                 aria-valuemax={TIMER_MS / 1000}
                                                 aria-valuenow={seconds}
                                                 aria-valuetext={`${seconds}초`}
-                                                class="h-1.5 flex-1 overflow-hidden rounded-full bg-line"
+                                                class="h-2 flex-1 overflow-hidden rounded-full bg-line"
+                                                style:--duration={`${TIMER_MS}ms`}
                                             >
                                                 {#key timerStart}
                                                     <div
                                                         class="clock-fill h-full origin-left"
-                                                        style:--duration={`${TIMER_MS}ms`}
                                                         style:transform={`scaleX(${seconds / (TIMER_MS / 1000)})`}
                                                         class:running={seconds > 0}
                                                     ></div>
                                                 {/key}
                                             </div>
-                                            <strong
-                                                aria-hidden="true"
-                                                class="shrink-0 text-xs text-ink tabular-nums"
-                                                >{seconds}초</strong
-                                            >
+                                            <!-- 숫자도 막대와 같은 시계로 색이 바뀐다. 입찰가가 바뀌면 둘 다 처음 색으로 돌아간다. -->
+                                            {#key timerStart}
+                                                <strong
+                                                    aria-hidden="true"
+                                                    style:--duration={`${TIMER_MS}ms`}
+                                                    class:running={seconds > 0}
+                                                    class="clock-text shrink-0 text-xs text-ink tabular-nums"
+                                                    >{seconds}초</strong
+                                                >
+                                            {/key}
                                         </div>
                                     {/snippet}
                                     {#snippet passAction()}
@@ -278,8 +438,10 @@
                                 </AuctionCandidateCard>
                             {/key}
                         {:else}
+                            <!-- 매물이 빠져나간 직후에는 사라지는 카드와 글자가 겹치지 않게 조금 늦게 나타난다. -->
                             <div
-                                class="row-span-2 flex min-h-36 flex-1 flex-col items-center justify-center gap-1 rounded-form border border-dashed border-line-strong/60 bg-surface-2 px-4 py-4 text-center xl:min-h-80"
+                                class:emptied={scene?.from === 'lot'}
+                                class="row-span-2 flex min-h-36 flex-1 flex-col items-center justify-center gap-1 rounded-form border border-dashed border-line-strong/60 bg-surface-2 px-4 py-4 text-center xl:min-h-[max(20rem,calc(var(--lot-height,0px)-1rem))]"
                             >
                                 {#if fullyAssigned}
                                     <p class="font-semibold text-ink-2">모든 팀에 5명씩 배치됐어요</p>
@@ -318,6 +480,14 @@
             {#each auction.teams as team (team.id)}
                 <AuctionTeamCard
                     {team}
+                    latest={!open && latest?.teamId === team.id ? latest.participantId : null}
+                    arrival={scene?.to === teamPlace(team.id) ? scene : null}
+                    {flight}
+                    recent={bidder === team.id}
+                    onbid={(changed) => {
+                        if (changed) bidder = team.id;
+                        else if (bidder === team.id) bidder = null;
+                    }}
                     bidding={controls}
                     busy={busy || !open}
                     {drag}
@@ -351,8 +521,15 @@
                 <div
                     class="grid grid-cols-3 gap-px overflow-hidden rounded-form border border-line bg-line text-center"
                 >
-                    {#each [['현재', open ? 1 : 0, 'text-nexus'], ['대기', auction.queue.length, ''], ['유찰 후보', auction.unsold.length, 'text-warning']] as [label, value, tone] (label)}
-                        <div class="bg-surface-2 px-2 py-1.5">
+                    {#each [['현재', open ? 1 : 0, 'text-nexus', 'lot'], ['대기', auction.queue.length, '', 'queue'], ['유찰 후보', auction.unsold.length, 'text-warning', 'unsold']] as [label, value, tone, place] (label)}
+                        <!-- 말이 풀로 들어오거나 나가면 그 칸이 장면의 색으로 가라앉는다. -->
+                        <div
+                            class="bg-surface-2 px-2 py-1.5"
+                            style:--change-color={scene && (scene.from === place || scene.to === place)
+                                ? `var(--color-${scene.tone})`
+                                : undefined}
+                            {@attach place === 'lot' ? undefined : markChange(() => String(value))}
+                        >
                             <p class="text-xs text-muted">{label}</p>
                             <p class={['font-brand text-lg leading-tight font-bold tabular-nums', tone]}>
                                 {value}
@@ -363,6 +540,16 @@
             </section>
         {/if}
     </div>
+
+    <p class="sr-only" role="status" aria-atomic="true">
+        {#if scene?.to.startsWith('team:')}{scene.displayName}
+            {scene.teamName}
+            {scene.via === 'manual'
+                ? '수동 배치'
+                : `${scene.price ?? 0}P 낙찰`}{:else if scene?.from === 'lot' && scene.to === 'unsold'}{scene.displayName}
+            유찰{:else if scene?.to === 'lot'}{scene.displayName}
+            {scene.revert ? '되돌림' : scene.from === 'unsold' ? '재경매' : '호명'}{/if}
+    </p>
 
     {#if auction.history.length}
         <details class="panel group overflow-hidden">
@@ -395,7 +582,11 @@
                     </thead>
                     <tbody>
                         {#each auction.history as entry (entry.id)}
-                            <tr class={['border-t border-line', entry.voided && 'text-muted']}>
+                            <tr
+                                class={['border-t border-line', entry.voided && 'text-muted']}
+                                class:workflow-change={untrack(() => mounted)}
+                                style:--change-color={scene ? `var(--color-${scene.tone})` : undefined}
+                            >
                                 <td class="py-2 text-right text-muted tabular-nums">{entry.order}</td>
                                 <td class={['px-3 py-2 font-semibold', entry.voided && 'line-through']}>
                                     <span class="flex items-center gap-2">
@@ -436,18 +627,83 @@
 {/if}
 
 <style>
-    .clock-fill {
-        background: linear-gradient(
-            90deg,
-            var(--color-nexus),
-            var(--color-nexus-hover) 85%,
-            var(--color-nexus)
-        );
+    @media (prefers-reduced-motion: no-preference) {
+        .emptied {
+            animation: emptied var(--duration-state) ease-out 210ms backwards;
+        }
+    }
+    @keyframes emptied {
+        from {
+            opacity: 0;
+        }
     }
 
+    /* 남은 시간에 따라 파랑 → 주황 → 빨강으로 끊김 없이 물든다. 막대 안에는 빛이 반복해서 지나간다. */
+    .clock-fill {
+        background-color: var(--color-error);
+        background-image: linear-gradient(
+            90deg,
+            transparent,
+            color-mix(in srgb, white 55%, transparent),
+            transparent
+        );
+        background-size: 35% 100%;
+        background-repeat: no-repeat;
+        background-position: -50% 0;
+    }
+
+    /* 천천히 줄어드는 진행 막대와 색 변화는 어지럼을 주는 움직임이 아니다. 동작 줄이기에서도 초 단위로 끊지 않는다. */
+    .clock-fill.running {
+        animation:
+            drain-clock var(--duration) linear forwards,
+            clock-hue var(--duration) linear forwards;
+    }
+    .clock-text.running {
+        animation: clock-hue-text var(--duration) linear forwards;
+    }
+    .clock-text:not(.running) {
+        color: var(--color-error);
+    }
     @media (prefers-reduced-motion: no-preference) {
         .clock-fill.running {
-            animation: drain-clock var(--duration) linear forwards;
+            animation:
+                drain-clock var(--duration) linear forwards,
+                clock-hue var(--duration) linear forwards,
+                clock-shimmer 1.6s ease-in-out infinite;
+        }
+    }
+
+    @keyframes clock-hue {
+        from {
+            background-color: var(--color-nexus);
+        }
+        60% {
+            background-color: var(--color-warning);
+        }
+        to {
+            background-color: var(--color-error);
+        }
+    }
+
+    @keyframes clock-hue-text {
+        from,
+        30% {
+            color: var(--color-ink);
+        }
+        70% {
+            color: var(--color-warning);
+        }
+        to {
+            color: var(--color-error);
+        }
+    }
+
+    @keyframes clock-shimmer {
+        from {
+            background-position: -50% 0;
+        }
+        to {
+            background-position: 150% 0;
         }
     }
 

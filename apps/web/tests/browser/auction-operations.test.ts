@@ -425,6 +425,15 @@ test(
         const candidate = f.page.getByRole('group', { name: /^현재 매물 / });
         const bid = f.page.getByRole('textbox', { name: '2팀 입찰가', exact: true });
         await candidate.waitFor();
+        // 호명 장면에서 카드가 올라오는 중에는 위치가 바뀌므로 등장 애니메이션이 끝난 뒤 잰다.
+        await candidate.evaluate((node) =>
+            Promise.all(
+                node
+                    .getAnimations({ subtree: true })
+                    .filter((animation) => (animation as CSSAnimation).animationName?.includes('called'))
+                    .map((animation) => animation.finished)
+            )
+        );
         assert.equal(await footer.evaluate((node) => node.getBoundingClientRect().top + scrollY), beforeDraw);
         await bid.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
         await bid.focus();
@@ -458,7 +467,7 @@ test(
         assert.equal(await surface(), initialColor);
         const reducedWidth = (await fill.boundingBox())!.width;
         assert.ok(reducedWidth > 0 && reducedWidth < widthBefore);
-        await f.page.clock.fastForward(10_200);
+        await f.page.clock.fastForward(9_200);
         const timer = candidate.getByText('0초', { exact: true });
         await timer.waitFor();
         assert.equal(await bar.getAttribute('aria-valuenow'), '0');
@@ -474,7 +483,18 @@ test(
             .getByRole('button', { name: '+10 2팀 입찰가 10포인트 올리기', exact: true })
             .press('Enter');
         assert.equal(await bid.inputValue(), '25');
-        assert.equal(await bar.getAttribute('aria-valuenow'), '10');
+        // 마지막으로 값이 실제로 바뀐 팀에만 '최근 입력'이 남고, 값을 지우면 해제된다.
+        const recent = f.page.getByText('최근 입력', { exact: true }).filter({ visible: true });
+        assert.equal(await recent.count(), 1);
+        await f.page.getByRole('textbox', { name: '1팀 입찰가', exact: true }).fill('25');
+        assert.equal(
+            await f.page.getByRole('region', { name: /^1팀/ }).getByText('최근 입력').isVisible(),
+            true
+        );
+        await f.page.getByRole('textbox', { name: '1팀 입찰가', exact: true }).fill('');
+        assert.equal(await recent.count(), 0);
+        await bid.fill('25');
+        assert.equal(await bar.getAttribute('aria-valuenow'), '9');
         assert.equal(await f.page.getByRole('button', { name: '낙찰 2팀', exact: true }).isEnabled(), true);
         await capture(f.page, 'manager-candidate-mobile-primary');
 
@@ -631,13 +651,17 @@ test('관리자는 첫 후보 추첨과 직전 작업 취소를 키보드로 실
             await f.page.getByRole('button', { name: '낙찰 1팀', exact: true }).click();
             assert.equal((await awarded).status(), 200);
             await f.page.getByText(/^85P\s*남음$/).waitFor();
-        }
+            // 직전 영입은 다음 호명 전까지 명단 행에 남는다.
+            await f.page.locator('[data-latest="auction"]').getByText('15P', { exact: true }).waitFor();
+        } else await f.page.locator('[data-latest]').waitFor({ state: 'detached' });
     }
     await undo.click();
     const undoDraw = f.page.waitForResponse((reply) => reply.url().endsWith('?/revert'));
     await dialog.getByRole('button', { name: '확인', exact: true }).click();
     assert.equal((await undoDraw).status(), 200);
     await f.page.getByText('후보 대기', { exact: true }).waitFor();
+    // 되돌린 뒤에는 이전 거래를 '방금' 기록으로 되살리지 않는다.
+    await f.page.locator('[data-latest]').waitFor({ state: 'detached' });
     assert.equal(await f.page.getByRole('button', { name: '초기화', exact: true }).isEnabled(), true);
     assert.equal(await f.page.getByText(/^85P\s*남음$/).count(), 1);
     assert.equal(

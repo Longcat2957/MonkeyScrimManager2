@@ -20,6 +20,8 @@
         >
             <div aria-hidden="true" class="ambient-clip">
                 <div class="ambient-glow"></div>
+                <div class="ambient-echo"></div>
+                <div class="ambient-spot"></div>
             </div>
             <div class="route-content">{@render children()}</div>
         </main>

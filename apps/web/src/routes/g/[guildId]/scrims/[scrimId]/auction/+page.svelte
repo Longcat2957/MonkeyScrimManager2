@@ -16,6 +16,7 @@
     let refreshing = $state(false);
     let refreshError = $state('');
     let refresh = async () => {};
+    let refreshEpoch = $state(0);
     let automatic = $state(true);
     let toggleAutomatic = () => {};
     const auction = $derived(snapshot ? snapshot.auction : data.auction);
@@ -36,6 +37,7 @@
             return;
 
         let stopped = false;
+        let resuming = false;
         let request: AbortController | null = null;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let failures = 0;
@@ -89,6 +91,8 @@
                     await invalidateAll();
                     return;
                 }
+                if (resuming) refreshEpoch++;
+                resuming = false;
                 snapshot = next;
                 refreshError = '';
                 failures = 0;
@@ -109,16 +113,23 @@
                 schedule();
             }
         }
-        refresh = () => update(true);
+        // 자동 갱신을 멈춘 동안의 변화는 수동 갱신으로 받아도 방금 일어난 장면처럼 재생하지 않는다.
+        refresh = () => {
+            if (!automatic) resuming = true;
+            return update(true);
+        };
         toggleAutomatic = () => {
             automatic = !automatic;
             clearTimeout(timer);
-            if (automatic && visible()) void update();
-            else request?.abort();
+            if (automatic && visible()) {
+                resuming = true;
+                void update();
+            } else request?.abort();
         };
         function resume() {
             clearTimeout(timer);
             if (stopped) return;
+            resuming = true;
             if (!visible()) request?.abort();
             else void update();
         }
@@ -173,6 +184,6 @@
             {refreshAction}
         />
     {:else}
-        <AuctionDraftBoard {auction} manager={data.can.manage} {refreshAction} {refreshing} />
+        <AuctionDraftBoard {refreshEpoch} {auction} manager={data.can.manage} {refreshAction} {refreshing} />
     {/if}
 </div>
