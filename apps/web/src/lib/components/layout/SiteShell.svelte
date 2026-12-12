@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { page } from '$app/state';
-    import { ambientGlow } from '#lib/ui/ambient.ts';
+    import AmbientBackdrop from './AmbientBackdrop.svelte';
     import AppFooter from './AppFooter.svelte';
     import SiteHeader from './SiteHeader.svelte';
 
@@ -20,10 +20,8 @@
 {/snippet}
 
 {#if landing}
-    <div class="relative isolate flex min-h-dvh flex-col" {@attach ambientGlow}>
-        <div aria-hidden="true" class="ambient-clip">
-            <div class="ambient-glow"></div>
-        </div>
+    <div class="relative isolate flex min-h-dvh flex-col">
+        <AmbientBackdrop landing />
         {@render content()}
     </div>
 {:else}

@@ -188,7 +188,7 @@
 <article
     aria-label={match.label}
     class={[
-        '@container/match min-w-0 overflow-hidden rounded-form border bg-surface',
+        'metal-edge @container/match min-w-0 overflow-hidden rounded-form border bg-surface',
         match.status === 'in_progress' ? 'border-warning/60' : 'border-line'
     ]}
 >

@@ -1,42 +1,96 @@
 import type { Attachment } from 'svelte/attachments';
 
-/**
- * 직계 `.ambient-clip`의 시안광을 마우스에 반응시킨다.
- * 주 광원은 마우스 방향으로 넓게 옮겨 가며 길어지고 기울며, 보조 광원은 반대쪽으로 밀려나고, 작은 광원이 포인터를 따라간다.
- * 터치·펜 입력에는 반응하지 않으며, 동작 줄이기에서는 CSS가 변형과 포인터 광원을 적용하지 않는다.
- */
-export const ambientGlow: Attachment<HTMLElement> = (node) => {
-    const clip = node.querySelector<HTMLElement>(':scope > .ambient-clip');
-    const glow = clip?.querySelector<HTMLElement>(':scope > .ambient-glow');
-    const echo = clip?.querySelector<HTMLElement>(':scope > .ambient-echo');
-    if (!clip || !glow) return;
+type Point = { x: number; y: number };
+
+// 패널 사이에서도 양쪽 모서리에 같은 광원이 비친다. 레일은 오른쪽 경계만 사용한다.
+const radius = 136;
+
+function nearbyEdges(node: HTMLElement, point: Point) {
+    const nearby = new Map<HTMLElement, string>();
+    for (const panel of node.querySelectorAll<HTMLElement>('.panel, .metal-edge, [data-rail-collapsed]')) {
+        const { left, top, width, height } = panel.getBoundingClientRect();
+        const x = point.x - left;
+        const y = point.y - top;
+        const distance = panel.hasAttribute('data-rail-collapsed')
+            ? width - x
+            : Math.min(x, width - x, y, height - y);
+        if (width && height && Math.abs(distance) < radius) {
+            nearby.set(panel, `${radius}px at ${x}px ${y}px`);
+        }
+    }
+    return nearby;
+}
+
+export const reflectEdges: Attachment<HTMLElement> = (node) => {
+    const motion = matchMedia('(prefers-reduced-motion: no-preference) and (any-hover: hover)');
+    let target: Point | undefined;
+    let current: Point | undefined;
+    let frame = 0;
+    let lastTime = 0;
+    let lit = new Map<HTMLElement, string>();
+
+    const render = (time: number) => {
+        frame = 0;
+        if (!target) return;
+        // 화면 주사율에 관계없이 약 100ms 안에 포인터를 따라잡고 멈춘다.
+        const follow = 1 - Math.exp(-Math.min(time - lastTime, 50) / 30);
+        lastTime = time;
+        const dx = target.x - (current?.x ?? target.x);
+        const dy = target.y - (current?.y ?? target.y);
+        const distance = Math.hypot(dx, dy);
+        current =
+            distance < 0.5 ? target : { x: target.x - dx * (1 - follow), y: target.y - dy * (1 - follow) };
+
+        // 레일 접기와 경매판 내부 스크롤에도 맞도록 모든 위치를 쓰기 전에 읽는다.
+        const next = nearbyEdges(node, current);
+        for (const panel of lit.keys()) {
+            if (!next.has(panel)) panel.removeAttribute('data-lit');
+        }
+        for (const [panel, center] of next) {
+            if (lit.get(panel) !== center) panel.style.setProperty('--reflection', center);
+            if (!lit.has(panel)) panel.toggleAttribute('data-lit', true);
+        }
+        lit = next;
+        if (current !== target) schedule();
+    };
+
+    function schedule() {
+        if (target && !frame) frame = requestAnimationFrame(render);
+    }
 
     function move(event: PointerEvent) {
-        if (event.pointerType !== 'mouse') return;
-        const bounds = node.getBoundingClientRect();
-        const left = 1 - (event.clientX - bounds.left) / bounds.width;
-        const down = event.clientY / innerHeight;
-        const sweep = `translate(${-60 * left}cqw, ${30 * down}svh)`;
-        const beam = `rotate(${12 - down * 80}deg) scale(${1 + left}, ${1 - left * 0.35})`;
-        glow!.style.setProperty('--glow-shape', `${sweep} ${beam}`);
-        echo?.style.setProperty(
-            '--echo-shape',
-            `translate(${(1 - left) * 22}cqw, ${-18 * down}svh) scale(${1 + (1 - down) * 0.3})`
-        );
-        clip!.style.setProperty('--spot-x', `${event.clientX - bounds.left}px`);
-        clip!.style.setProperty('--spot-y', `${event.clientY - bounds.top}px`);
-        clip!.classList.add('pointing');
-    }
-    function leave() {
-        glow!.style.removeProperty('--glow-shape');
-        echo?.style.removeProperty('--echo-shape');
-        clip!.classList.remove('pointing');
+        if (!motion.matches) return;
+        if (
+            event.pointerType !== 'mouse' ||
+            (event.target instanceof Element && event.target.closest('dialog, [popover]'))
+        ) {
+            if (target) leave();
+            return;
+        }
+        target = { x: event.clientX, y: event.clientY };
+        schedule();
     }
 
-    node.addEventListener('pointermove', move);
-    node.addEventListener('pointerleave', leave);
+    const leave = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        target = current = undefined;
+        for (const panel of lit.keys()) panel.removeAttribute('data-lit');
+        lit.clear();
+    };
+
+    const resize = new ResizeObserver(schedule);
+    resize.observe(node.querySelector('.app-main') ?? node);
+    const events = new AbortController();
+    const { signal } = events;
+    node.addEventListener('pointermove', move, { signal });
+    node.addEventListener('pointerleave', leave, { signal });
+    window.addEventListener('scroll', schedule, { capture: true, signal });
+    window.addEventListener('blur', leave, { signal });
+    motion.addEventListener('change', leave, { signal });
     return () => {
-        node.removeEventListener('pointermove', move);
-        node.removeEventListener('pointerleave', leave);
+        leave();
+        resize.disconnect();
+        events.abort();
     };
 };

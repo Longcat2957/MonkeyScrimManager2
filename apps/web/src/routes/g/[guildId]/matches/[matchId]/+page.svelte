@@ -247,10 +247,7 @@
             {/if}
         </header>
         {#if match.status === 'in_progress' && remaining > 0}
-            <section
-                aria-labelledby="next-set-sides"
-                class="min-w-0 rounded-box border border-line bg-surface-2 px-3 py-1.5 sm:px-4"
-            >
+            <section aria-labelledby="next-set-sides" class="panel bg-surface-2 px-3 py-1.5 sm:px-4">
                 <div class="flex min-h-8 items-center justify-between gap-2">
                     <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5">
                         <h3 id="next-set-sides" class="text-ui font-semibold">

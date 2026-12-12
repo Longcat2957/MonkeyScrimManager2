@@ -5,6 +5,71 @@ import { HTTP_IDS } from '../api/support/http.ts';
 import { prepareHttpAuctionFixture } from '../api/support/http-auction-fixtures.ts';
 import { assertNoOverflow, createBrowserFixture } from './support/browser.ts';
 
+test('서버 홈의 빛은 마우스 입력 전부터 이탈 후까지 계속 떨어지고 패널 경계만 마우스를 따른다', async (t) => {
+    const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });
+    await page.goto(`${url}/g/${HTTP_IDS.guild}`, { waitUntil: 'networkidle' });
+    const light = page.locator('.falling-light').first();
+    const started = await light.evaluate((element) => {
+        const animation = element.getAnimations()[0];
+        return animation?.playState === 'running' ? animation.startTime : null;
+    });
+    assert.equal(typeof started, 'number');
+
+    const panels = page.locator('[aria-labelledby="next-scrim"], [aria-labelledby="achievements"]');
+    const upper = await panels.first().boundingBox();
+    const lower = await panels.last().boundingBox();
+    assert.ok(upper && lower);
+    await page.mouse.move(upper.x + upper.width / 2, (upper.y + upper.height + lower.y) / 2);
+    await page.waitForFunction(() => {
+        const panels = document.querySelectorAll(
+            '[aria-labelledby="next-scrim"], [aria-labelledby="achievements"]'
+        );
+        return (
+            panels.length === 2 &&
+            [...panels].every((panel) => Number(getComputedStyle(panel, '::after').opacity) > 0)
+        );
+    });
+    assert.deepEqual(
+        await panels.evaluateAll((elements) =>
+            elements.map((element) => getComputedStyle(element, '::after').pointerEvents)
+        ),
+        ['none', 'none']
+    );
+    assert.equal(await page.locator('[data-rail-collapsed][data-lit]').count(), 0);
+
+    await page.mouse.move(1450, 1100);
+    await page.locator('[data-lit]').first().waitFor({ state: 'detached' });
+    const iteration = await light.evaluate(
+        (element) => element.getAnimations()[0]?.effect?.getComputedTiming().currentIteration
+    );
+    assert.ok(iteration != null);
+    await page.waitForFunction((previous) => {
+        const light = document.querySelector('.falling-light');
+        const timing = light?.getAnimations()[0]?.effect?.getComputedTiming();
+        return (timing?.currentIteration ?? 0) > previous;
+    }, iteration);
+    assert.equal(await light.evaluate((element) => element.getAnimations()[0]?.startTime), started);
+
+    // 실제 화면의 프레임 속도와 무관하게 낙하 중간에 멈추는 구간이 있는지 확인한다.
+    const positions = await light.evaluate((element) => {
+        const [animation] = element.getAnimations();
+        const duration = Number(animation.effect?.getComputedTiming().duration);
+        animation.pause();
+        return Array.from({ length: 21 }, (_, i) => {
+            animation.currentTime = (duration * i) / 40;
+            return element.getBoundingClientRect().top;
+        });
+    });
+    assert.ok(positions.every((y, i) => i === 0 || y > positions[i - 1]));
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.mouse.move(upper.x, upper.y + upper.height);
+    assert.equal(await page.locator('[data-lit]').count(), 0);
+    assert.equal(await light.evaluate((element) => element.getAnimations().length), 0);
+    await assertNoOverflow(page, '서버 홈 반사광');
+    assert.deepEqual(errors, []);
+});
+
 for (const width of [1440, 390]) {
     test(
         `느린 단계 이동과 뒤로 가기에서 작업판·서버 메뉴를 조작할 수 있다: ${width}px`,

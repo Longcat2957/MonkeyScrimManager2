@@ -29,6 +29,10 @@
     --color-nexus: #007396;
     --color-nexus-hover: #005f7c;
     --color-nexus-ink: #ffffff;
+    --color-metal-sheen: rgb(102 140 169 / 5%);
+    --color-metal-edge: #b3c6d6;
+    --color-reflection: #005978;
+    --color-ambient: #6cacc1;
     --color-role-gold: #8c6622;
     --color-role-dim: rgb(140 102 34 / 30%);
 
@@ -92,6 +96,10 @@
         --color-nexus: #00d4ff;
         --color-nexus-hover: #33ddff;
         --color-nexus-ink: #041017;
+        --color-metal-sheen: rgb(166 209 242 / 6%);
+        --color-metal-edge: #374c61;
+        --color-reflection: #daffff;
+        --color-ambient: #058aa8;
         --color-role-gold: #d4b375;
         --color-role-dim: rgb(212 179 117 / 35%);
         --color-success: #2ce59b;
@@ -153,143 +161,67 @@
         @apply bg-surface-hover;
     }
 
-    /* 목업의 작업 영역처럼 우상단에서 옅게 번지는 넥서스 시안. */
+    /* 작업판은 윗면이 가볍게 빛을 받고 아래로 갈수록 바탕색에 가까워진다. */
+    .app-main :where(.panel, .metal-edge) {
+        position: relative;
+        background-image:
+            linear-gradient(178deg, var(--color-metal-sheen), transparent 4rem),
+            linear-gradient(112deg, transparent 12%, var(--color-metal-sheen) 32%, transparent 56%);
+    }
+
+    .app-main .panel {
+        border-top-color: var(--color-metal-edge);
+        border-bottom-color: color-mix(in srgb, var(--color-line), var(--color-ground) 40%);
+        box-shadow: 0 2px 3px rgb(0 12 24 / 9%);
+    }
+
+    /* 같은 광원이 비치는 부분만 안쪽 1px에 그린다. 내용과 포커스 위치는 그대로 유지한다. */
+    @media (prefers-reduced-motion: no-preference) and (any-hover: hover) {
+        @supports (mask-composite: exclude) {
+            .app-main :where(.panel, .metal-edge)::after,
+            [data-rail-collapsed]::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border-radius: inherit;
+                padding: 1px;
+                background: radial-gradient(
+                    circle var(--reflection, 0px),
+                    var(--color-reflection),
+                    color-mix(in srgb, var(--color-reflection) 55%, var(--color-nexus)) 12%,
+                    color-mix(in srgb, var(--color-nexus) 48%, transparent) 43%,
+                    transparent
+                );
+                mask:
+                    linear-gradient(white 0 0) content-box,
+                    linear-gradient(white 0 0);
+                mask-composite: exclude;
+                pointer-events: none;
+                opacity: 0;
+                transition: opacity 180ms ease-out;
+            }
+
+            [data-rail-collapsed]::after {
+                padding: 0 1px 0 0;
+            }
+
+            .app-main :where(.panel, .metal-edge)[data-lit]::after,
+            [data-rail-collapsed][data-lit]::after {
+                opacity: 0.56;
+                transition-duration: 110ms;
+            }
+
+            .app-main .metal-edge[data-lit]::after,
+            .auction-board .panel[data-lit]::after {
+                opacity: 0.42;
+            }
+        }
+    }
+
     .app-main {
         position: relative;
         isolation: isolate;
         background: var(--color-ground);
-    }
-
-    .ambient-clip {
-        position: absolute;
-        inset: 0;
-        z-index: -1;
-        overflow: clip;
-        container-type: inline-size;
-        pointer-events: none;
-    }
-
-    .ambient-glow {
-        --glow-strength: 26%;
-        position: absolute;
-        inset: 0 auto auto 0;
-        width: min(96cqw, 72rem);
-        height: min(64svh, 34rem);
-        transform: translate(-50%, -50%);
-        translate: 82cqw 8svh;
-        transform-origin: center;
-        background: radial-gradient(
-            ellipse closest-side,
-            color-mix(in oklab, var(--color-nexus) var(--glow-strength), transparent),
-            color-mix(in oklab, var(--color-nexus) calc(var(--glow-strength) * 0.52), transparent) 45%,
-            transparent
-        );
-    }
-
-    html[data-mode='dark'] .ambient-glow {
-        --glow-strength: 38%;
-    }
-
-    /* 왼쪽 아래에서 주 광원과 엇갈려 번지는 보조 광원. */
-    .ambient-echo {
-        position: absolute;
-        inset: 0 auto auto 0;
-        width: min(70cqw, 52rem);
-        height: min(52svh, 28rem);
-        transform: translate(-50%, -50%);
-        translate: 12cqw 78svh;
-        background: radial-gradient(
-            ellipse closest-side,
-            color-mix(in oklab, var(--color-nexus) calc(var(--glow-strength-echo) * 1%), transparent),
-            transparent
-        );
-        --glow-strength-echo: 14;
-    }
-
-    html[data-mode='dark'] .ambient-echo {
-        --glow-strength-echo: 22;
-    }
-
-    /* 포인터 아래의 작은 광원. 마우스가 작업 영역 위에 있을 때만 보인다. */
-    .ambient-spot {
-        position: absolute;
-        inset: 0 auto auto 0;
-        width: 32rem;
-        aspect-ratio: 1;
-        transform: translate(-50%, -50%);
-        translate: var(--spot-x, -50rem) var(--spot-y, -50rem);
-        opacity: 0;
-        background: radial-gradient(
-            circle closest-side,
-            color-mix(in oklab, var(--color-nexus) calc(var(--glow-strength-echo) * 1%), transparent),
-            transparent
-        );
-        --glow-strength-echo: 12;
-    }
-
-    html[data-mode='dark'] .ambient-spot {
-        --glow-strength-echo: 20;
-    }
-
-    /* 가만히 있어도 두 광원이 천천히 숨 쉬듯 떠다니고, 마우스를 움직이면 그 위에 크게 반응한다. */
-    @media (prefers-reduced-motion: no-preference) {
-        .ambient-glow {
-            transform: translate(-50%, -50%) var(--glow-shape, translate(0, 0) rotate(0deg) scale(1));
-            transition: transform 450ms cubic-bezier(0.2, 0.7, 0.25, 1);
-            animation: ambient-drift 16s ease-in-out infinite alternate;
-        }
-
-        .ambient-echo {
-            transform: translate(-50%, -50%) var(--echo-shape, translate(0, 0) scale(1));
-            transition: transform 650ms cubic-bezier(0.2, 0.7, 0.25, 1);
-            animation: ambient-echo 21s ease-in-out infinite alternate;
-        }
-
-        .ambient-spot {
-            transition:
-                translate 240ms cubic-bezier(0.2, 0.7, 0.25, 1),
-                opacity 400ms ease-out;
-        }
-
-        .pointing > .ambient-spot {
-            opacity: 1;
-        }
-    }
-
-    @keyframes ambient-drift {
-        from {
-            translate: 82cqw 8svh;
-            scale: 1;
-            opacity: 0.8;
-        }
-        50% {
-            translate: 72cqw 18svh;
-            scale: 1.18;
-            opacity: 1;
-        }
-        to {
-            translate: 88cqw 2svh;
-            scale: 0.94;
-            opacity: 0.88;
-        }
-    }
-
-    @keyframes ambient-echo {
-        from {
-            translate: 12cqw 78svh;
-            scale: 1;
-            opacity: 0.55;
-        }
-        50% {
-            translate: 24cqw 68svh;
-            scale: 1.22;
-            opacity: 0.95;
-        }
-        to {
-            translate: 6cqw 86svh;
-            scale: 0.9;
-            opacity: 0.7;
-        }
     }
 
     /* 이용 안내·약관·처리방침 등 장문 문서. 목차가 가리키는 장은 상단 바 아래에 멈춘다. */

@@ -37,18 +37,6 @@
         if (!item.disabled) return '';
         return item.label === '팀 편성' ? '편성 방식 미정' : '종료 후';
     }
-
-    function reflectEdge(event: PointerEvent & { currentTarget: HTMLAnchorElement }) {
-        if (event.pointerType !== 'mouse') return;
-        const link = event.currentTarget;
-        const { left, top, width, height } = link.getBoundingClientRect();
-        let x = event.clientX - left;
-        let y = event.clientY - top;
-        const side = Math.min(x, width - x) < Math.min(y, height - y);
-        if (side) x = x < width / 2 ? 0 : width;
-        else y = y < height / 2 ? 0 : height;
-        link.style.setProperty('--reflection', `${side ? '3px 28px' : '54px 3px'} at ${x}px ${y}px`);
-    }
 </script>
 
 {#snippet stepLabel(item: NavItem, number: number, hint: string)}
@@ -78,7 +66,10 @@
             >{scrim.title}</svelte:element
         >
         <StatusTag text={status.text} state={status.state} />
-        <p class="flex flex-wrap items-center gap-x-2 text-ui text-muted">
+        <!-- 빛줄기가 지나가도 날짜와 편성 정보의 작은 글자는 바탕색 위에서 읽힌다. -->
+        <p
+            class="relative isolate flex flex-wrap items-center gap-x-2 text-ui text-muted before:absolute before:-inset-1 before:-z-10 before:bg-ground before:blur-xs"
+        >
             {#each meta as item, index (item)}
                 {#if index > 0}<span aria-hidden="true">·</span>{/if}
                 <span>{item}</span>
@@ -122,11 +113,9 @@
                 {:else}
                     <a
                         href={item.href}
-                        onpointermove={reflectEdge}
-                        onpointerleave={(event) => event.currentTarget.style.removeProperty('--reflection')}
                         class={[
                             base,
-                            'phase-link bg-surface text-ink-2 no-underline focus-visible:-outline-offset-2'
+                            'metal-edge bg-surface text-ink-2 no-underline focus-visible:-outline-offset-2'
                         ]}
                     >
                         {@render stepLabel(item, index + 1, '')}
@@ -136,19 +125,3 @@
         </nav>
     {/if}
 </header>
-
-<style>
-    @media (prefers-reduced-motion: no-preference) {
-        .phase-link::after {
-            content: '';
-            position: absolute;
-            inset: 0;
-            pointer-events: none;
-            background: radial-gradient(
-                ellipse var(--reflection, 0px 0px at 0 0),
-                var(--color-nexus),
-                transparent
-            );
-        }
-    }
-</style>

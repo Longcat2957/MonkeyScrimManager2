@@ -14,7 +14,7 @@
 
 <!-- 소환사의 협곡 5라인 전력 밸런스. 좁은 화면에서는 2·3열로 접어 글자가 겹치지 않게 한다. -->
 <section
-    class="flex flex-wrap gap-px overflow-hidden rounded-(--radius-box) border border-line bg-line"
+    class="metal-edge flex flex-wrap gap-px overflow-hidden rounded-(--radius-box) border border-line bg-line"
     aria-label="선발 희망 포지션 분포"
 >
     {#each POSITIONS as position (position.key)}

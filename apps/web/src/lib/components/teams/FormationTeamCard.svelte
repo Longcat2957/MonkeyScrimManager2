@@ -51,7 +51,7 @@
 </script>
 
 <!-- 팀 한 열: 머리 + 포지션 다섯 자리. 작업판 안에서 다른 열과 1px 경계로 붙는다. -->
-<section aria-labelledby={`team-${team.id}`} class="flex min-w-0 flex-col bg-surface">
+<section aria-labelledby={`team-${team.id}`} class="metal-edge flex min-w-0 flex-col bg-surface">
     <header class="flex h-13 items-center border-b border-line bg-surface-2 px-3">
         <div class="flex min-w-0 flex-col">
             <h3 id={`team-${team.id}`} class="truncate text-base leading-5 font-bold tracking-tight">

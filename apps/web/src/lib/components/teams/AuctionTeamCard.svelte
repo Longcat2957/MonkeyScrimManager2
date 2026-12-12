@@ -93,7 +93,7 @@
 <section
     aria-labelledby={`auction-${team.id}`}
     class={[
-        'flex min-h-0 min-w-0 flex-col gap-2 p-3 transition-colors',
+        'metal-edge flex min-h-0 min-w-0 flex-col gap-2 p-3 transition-colors',
         drag.over === team.id ? 'bg-selected ring-2 ring-nexus ring-inset' : 'bg-surface'
     ]}
     ondragover={(event) => drag.enter(event, team.id)}

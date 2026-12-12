@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
-    import { ambientGlow } from '#lib/ui/ambient.ts';
+    import { reflectEdges } from '#lib/ui/ambient.ts';
+    import AmbientBackdrop from './AmbientBackdrop.svelte';
     import AppFooter from './AppFooter.svelte';
     import AppHeader from './AppHeader.svelte';
 
@@ -9,20 +10,15 @@
     let accountHeight = $state(0);
 </script>
 
-<div class="min-h-dvh lg:grid lg:grid-cols-[auto_minmax(0,1fr)]">
+<div class="min-h-dvh lg:grid lg:grid-cols-[auto_minmax(0,1fr)]" {@attach reflectEdges}>
     <AppHeader bind:accountHeight />
     <div class="flex min-h-dvh min-w-0 flex-col" style:--account-height={`${accountHeight}px`}>
         <main
             id="main-content"
             tabindex="-1"
             class="app-main min-w-0 flex-1 px-4 py-6 md:px-6 md:py-8 lg:pl-6"
-            {@attach ambientGlow}
         >
-            <div aria-hidden="true" class="ambient-clip">
-                <div class="ambient-glow"></div>
-                <div class="ambient-echo"></div>
-                <div class="ambient-spot"></div>
-            </div>
+            <AmbientBackdrop />
             <div class="route-content">{@render children()}</div>
         </main>
         <AppFooter shell="rail" />
