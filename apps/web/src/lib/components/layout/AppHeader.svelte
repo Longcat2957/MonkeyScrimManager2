@@ -1,5 +1,6 @@
 <script lang="ts">
     import { browser } from '$app/env';
+    import { preloadCode } from '$app/navigation';
     import { resolve } from '$app/paths';
     import { page } from '$app/state';
     import { onMount, tick } from 'svelte';
@@ -40,7 +41,29 @@
     }
 
     const user = $derived(page.data.user ?? null);
-    const guilds = $derived(page.data.guilds ?? []);
+    const pending = $derived(page.data.pendingGuilds);
+    let resolved = $state.raw<Awaited<typeof pending>>();
+    $effect(() => {
+        const list = pending;
+        resolved = undefined;
+        if (!list) return;
+        let active = true;
+        void list.then(
+            (value) => {
+                if (active) resolved = value;
+            },
+            () => {
+                if (active) resolved = { guilds: [], guildListError: '서버 목록을 불러오지 못했어요' };
+            }
+        );
+        return () => {
+            active = false;
+        };
+    });
+    const guilds = $derived(pending ? (resolved?.guilds ?? []) : (page.data.guilds ?? []));
+    const listMessage = $derived(
+        pending ? (resolved ? resolved.guildListError : '서버 목록을 불러오는 중…') : page.data.guildListError
+    );
     const guild = $derived(page.data.guild ?? null);
     const pathname = $derived(page.url.pathname);
     const returnTo = $derived(pathname + page.url.search + (browser ? page.url.hash : ''));
@@ -54,12 +77,28 @@
                   current: item.id === guild?.id,
                   disabled: item.id === guild?.id
               }))
-            : [{ content: page.data.guildListError ?? '접근 가능한 서버가 없어요', disabled: true }]
+            : [{ content: listMessage ?? '접근 가능한 서버가 없어요', disabled: true }]
     );
 
     function selectGuild(index: number) {
         const target = guilds[index];
         if (target) location.assign(resolve('/g/[guildId]', { guildId: target.id }));
+    }
+
+    function openMenu() {
+        menuOpen = true;
+        // 메뉴 시트는 탐색 뒤에 생성되어 SvelteKit의 viewport 관찰 대상에서 빠진다.
+        const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+        if (!guild || connection?.saveData) return;
+        for (const id of [
+            '/g/[guildId]',
+            '/g/[guildId]/scrims',
+            '/g/[guildId]/matches',
+            '/g/[guildId]/stats'
+        ] as const) {
+            // 로드 실패는 실제 탐색 시 라우터가 다시 처리한다.
+            void preloadCode(id).catch(() => {});
+        }
     }
 
     async function openGames() {
@@ -250,7 +289,7 @@
             <button
                 type="button"
                 class="inline-flex size-9 shrink-0 items-center justify-center rounded-form text-ink-2 hover:bg-surface-hover pointer-coarse:size-11"
-                onclick={() => (menuOpen = true)}
+                onclick={openMenu}
             >
                 <svg
                     width="22"

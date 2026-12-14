@@ -26,6 +26,7 @@ declare global {
         interface PageData {
             user?: SessionUser | null;
             guilds?: GuildSummary[];
+            pendingGuilds?: Promise<{ guilds: GuildSummary[]; guildListError: string | null }>;
             guild?: GuildContext | null;
             scrim?: ScrimContext | null;
         }

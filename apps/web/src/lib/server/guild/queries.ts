@@ -67,6 +67,11 @@ async function loadAccessibleGuilds(
     return result.sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id));
 }
 
+export function hasFreshGuildList(actor: Actor) {
+    const expiresAt = lists.get(actor.userId)?.expiresAt;
+    return expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt > Date.now();
+}
+
 /** 헤더 목록에만 짧은 캐시를 사용한다. 개별 서버 접근과 쓰기 권한은 매번 별도로 확인한다. */
 export async function listAccessibleGuilds(
     actor: Actor | null,

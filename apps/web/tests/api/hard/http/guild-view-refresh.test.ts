@@ -222,6 +222,8 @@ test('권한을 확인한 내부 이동은 느린 Discord 서버 선택 목록�
     const { cookie } = await f.session(HTTP_IDS.member);
     const response = await f.request(guildPath + '/matches/__data.json', { headers: { cookie } });
     assert.equal(response.status, 200);
+    // 전체 응답을 버퍼링했다면 목록 조회 다음 단계인 소속 확인까지 이미 시작됐을 것이다.
+    assert.ok(!discordCalls(f).includes(memberUrl + HTTP_IDS.member));
     const lines = (await response.text())
         .trim()
         .split('\n')
@@ -230,6 +232,7 @@ test('권한을 확인한 내부 이동은 느린 Discord 서버 선택 목록�
     assert.equal(lines[0].nodes.at(-1).type, 'data');
     assert.match(JSON.stringify(lines[0].nodes[0]), /pendingGuilds/);
     assert.ok(lines.some((row) => row.type === 'chunk' && JSON.stringify(row).includes(HTTP_IDS.guild)));
+    assert.ok(discordCalls(f).includes(memberUrl + HTTP_IDS.member));
     // 선택 목록을 실제로 필요로 하는 화면은 완성된 목록과 서버 이동 정책을 유지한다.
     const next = await f.request('/servers', { headers: { cookie } });
     assert.equal(next.status, 303);

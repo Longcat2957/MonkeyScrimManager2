@@ -11,6 +11,20 @@ import { DomainError } from '../errors.ts';
 
 export type GuildAccessDependencies = { db: Database; discord: DiscordClient };
 
+// 동시에 열리는 화면의 만료된 소속만 묶는다. 쓰기 권한 검사에는 공유하지 않는다.
+const refreshing = new Map<string, Promise<GuildContext | null>>();
+
+async function refreshMembership(db: Database, discord: DiscordClient, userId: string, guildId: string) {
+    const key = userId + ':' + guildId;
+    const current = refreshing.get(key);
+    if (current) return current;
+    const pending = synchronizeGuildMembership(db, discord, userId, guildId).finally(() =>
+        refreshing.delete(key)
+    );
+    refreshing.set(key, pending);
+    return pending;
+}
+
 /** 화면 로딩 전에 만료된 소속만 갱신한다. 공개 조회 트랜잭션 안에서는 외부 호출이나 쓰기를 하지 않는다. */
 export async function refreshGuildViewAccess(
     actor: Actor | null,
@@ -38,7 +52,10 @@ export async function refreshGuildViewAccess(
     }
     try {
         const { discord } = await getGuildAccessDependencies({ ...dependencies, db });
-        const guild = await synchronizeGuildMembership(db, discord, actor.userId, guildId);
+        // 주입한 연결은 다른 실행 환경의 요청과 합치지 않는다.
+        const refresh =
+            dependencies.db || dependencies.discord ? synchronizeGuildMembership : refreshMembership;
+        const guild = await refresh(db, discord, actor.userId, guildId);
         if (guild) noteVerifiedGuild(guild.id);
     } catch (cause) {
         // 연동 장애에도 공개 열람은 유지한다. 오래된 권한은 assertGuildView에서 계속 제외한다.
