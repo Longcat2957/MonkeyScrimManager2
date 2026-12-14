@@ -81,7 +81,8 @@ test('호버 직후 클릭할 때 전환 캡처 중 같은 데이터를 다시 �
     });
     const data = page.waitForResponse((r) => r.url().includes('/matches/__data.json'));
     await target.hover();
-    await (await data).finished();
+    // 첫 프레임으로 충분한 응답은 라우터가 스트림을 취소할 수 있다. 실제 반영은 아래 본문으로 확인한다.
+    assert.equal((await data).status(), 200);
     // 클릭 좌표를 다시 맞추는 순간 mousemove가 한 번 더 발생한다.
     await target.click();
     await page.locator('#done-matches').waitFor();
