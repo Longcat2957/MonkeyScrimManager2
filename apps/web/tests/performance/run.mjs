@@ -1,0 +1,102 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../../../../', import.meta.url));
+const web = join(root, 'apps/web');
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const mode = process.argv[2];
+const options = process.argv.slice(3).filter((a) => a !== '--');
+const baseline = mode === 'baseline';
+const ref = options.find((a) => a.startsWith('--ref='))?.slice(6);
+if (!baseline && ref) throw new Error('기준 빌드에만 --ref를 지정할 수 있습니다.');
+const revision = git(
+    'rev-parse',
+    '--verify',
+    '--end-of-options',
+    (ref ?? (baseline ? 'aa474a0' : 'HEAD')) + '^{commit}'
+);
+const directory = join(root, 'artifacts/performance');
+mkdirSync(directory, { recursive: true });
+if (baseline && existsSync(join(directory, 'baseline.json')))
+    throw new Error('기준 파일이 이미 있습니다. 새 측정이 필요하면 기존 기준 파일을 먼저 보관하세요.');
+if (existsSync(join(web, '.env.test'))) process.loadEnvFile(join(web, '.env.test'));
+if (!process.env.TEST_DATABASE_URL) throw new Error('격리 테스트용 TEST_DATABASE_URL이 필요합니다.');
+const env = {
+    ...process.env,
+    DATABASE_URL: '',
+    DISCORD_BOT_TOKEN: '',
+    DISCORD_CLIENT_SECRET: '',
+    DISCORD_CLIENT_ID: '',
+    DISCORD_REDIRECT_URI: '',
+    RIOT_API_KEY: '',
+    BOT_INTERNAL_TOKEN: '',
+    BOT_STATUS_URL: '',
+    MSM2_ALLOW_TEST_HTTP: '1'
+};
+const scratch = mkdtempSync(join(directory, '.build-'));
+try {
+    let source = web;
+    if (baseline) {
+        // 기준과 후보 모두 현재 테스트 코드로 측정하며 사용자 작업 트리를 전환하지 않는다.
+        const archive = join(scratch, 'source.tar');
+        git(
+            'archive',
+            '-o',
+            archive,
+            revision,
+            'apps/web/src',
+            'apps/web/static',
+            'apps/web/vite.config.ts',
+            'apps/web/package.json',
+            'apps/web/tsconfig.json',
+            'shared',
+            'pnpm-lock.yaml'
+        );
+        execFileSync('tar', ['-xf', archive, '-C', scratch]);
+        source = join(scratch, 'apps/web');
+        if (git('rev-parse', revision + ':pnpm-lock.yaml') !== git('hash-object', 'pnpm-lock.yaml'))
+            throw new Error('의존성 잠금 파일이 달라 기준과 비교할 수 없습니다.');
+        symlinkSync(join(web, 'node_modules'), join(source, 'node_modules'), 'junction');
+    }
+    execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'build'], {
+        cwd: source,
+        env,
+        stdio: 'inherit'
+    });
+    const dirty =
+        !baseline &&
+        !!git(
+            'status',
+            '--porcelain',
+            '--',
+            'apps/web/src',
+            'apps/web/static',
+            'apps/web/vite.config.ts',
+            'shared',
+            'pnpm-lock.yaml'
+        );
+    execFileSync(
+        process.execPath,
+        [
+            '--experimental-strip-types',
+            '--import',
+            './tests/api/support/network-guard.mjs',
+            'tests/performance/measure.ts',
+            ...options.filter((a) => !a.startsWith('--ref='))
+        ],
+        {
+            cwd: web,
+            stdio: 'inherit',
+            env: {
+                ...env,
+                PERF_BUILD: pathToFileURL(join(source, 'build/handler.js')).href,
+                PERF_MODE: mode,
+                PERF_REVISION: revision + (dirty ? '+worktree' : '')
+            }
+        }
+    );
+} finally {
+    rmSync(scratch, { recursive: true, force: true });
+}

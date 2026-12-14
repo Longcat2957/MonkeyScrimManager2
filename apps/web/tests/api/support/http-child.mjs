@@ -46,7 +46,7 @@ server.listen(0, '127.0.0.1', async () => {
         const origin = 'https://127.0.0.1:' + address.port;
         process.env.PROTOCOL_HEADER = 'x-forwarded-proto';
         process.env.DISCORD_REDIRECT_URI = origin + '/auth/discord/callback';
-        ({ handler } = await import('../../../build/handler.js'));
+        ({ handler } = await import(process.env.MSM2_TEST_HANDLER ?? '../../../build/handler.js'));
         process.send?.({ type: 'ready', url, origin });
     } catch {
         process.send?.({ type: 'startup-error' });

@@ -43,6 +43,7 @@ const operationKeys = [
 ] as const;
 export type HttpFixtureOptions = {
     botInternalToken?: string;
+    handler?: URL;
     operations?: Partial<Record<(typeof operationKeys)[number], string>>;
 };
 type HttpActionResult =
@@ -190,7 +191,8 @@ export async function createHttpFixture(
     overrides: UpstreamRule[] = [],
     options: HttpFixtureOptions = {}
 ) {
-    await access(new URL('../../../build/handler.js', import.meta.url)).catch(() => {
+    const handler = options.handler ?? new URL('../../../build/handler.js', import.meta.url);
+    await access(handler).catch(() => {
         throw new Error('HTTP hard에는 최신 웹 빌드가 필요합니다. pnpm test:hard:http 명령을 사용해 주세요.');
     });
     let stopServer: (() => Promise<void>) | undefined;
@@ -236,6 +238,7 @@ export async function createHttpFixture(
         TMPDIR: process.env.TMPDIR,
         SystemRoot: process.env.SystemRoot,
         NODE_ENV: 'production',
+        MSM2_TEST_HANDLER: handler.href,
         DATABASE_URL: isolated.connectionString,
         DISCORD_CLIENT_ID: HTTP_IDS.bot,
         DISCORD_CLIENT_SECRET: 'fixture-oauth-secret',
