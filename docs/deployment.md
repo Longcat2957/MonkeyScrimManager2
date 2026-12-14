@@ -116,9 +116,9 @@ Prometheus와 Grafana 이미지는 digest로 고정한다. `docker compose up`�
 
 CI와 CD는 push 전체에서 변경된 경로로 실행 여부를 결정한다. `docs/`, 루트·앱 최상위 Markdown, `.gitignore`, 지정된 로컬 도구 폴더와 `artifacts/`만 정리하면 둘 다 건너뛴다. 앱 테스트, 루트 `scripts/`, 포맷 설정, CI 워크플로만 변경하면 dev CI만 실행한다. 앱 코드·의존성·배포 설정이 함께 바뀌면 두 브랜치에서 각각 실행한다. [GitHub Actions 경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore)
 
-잠금 파일로 의존성을 한 번 설치한 뒤 같은 러너에서 `pnpm check`와 `pnpm test`를 병렬 실행한다. `check`는 포맷·브랜딩·웹/봇 타입을, `test`는 DB 없이 실행하는 기본 웹·봇 단위 테스트를 검사한다. 두 명령이 모두 성공하면 웹·봇·마이그레이션 이미지를 병렬로 확인·발행한다. 병렬화 효과는 별도 실행 없이 변경 전후 정상 dev push 각 5회의 검사 시작부터 이미지 발행 완료까지 걸린 시간의 중앙값으로 비교한다.
+잠금 파일로 의존성을 한 번 설치한 뒤 같은 러너에서 `pnpm check`와 `pnpm test`를 병렬 실행한다. `check`는 포맷·브랜딩·웹/봇 타입을, `test`는 DB 없이 실행하는 기본 웹·봇 단위 테스트를 검사한다. 이어서 격리 PostgreSQL 서비스와 Chromium으로 `browser/preload.test.ts`의 전환 회귀를 검사한다. 검사에 모두 통과하면 웹·봇·마이그레이션 이미지를 병렬로 확인·발행한다. 병렬화 효과는 별도 실행 없이 변경 전후 정상 dev push 각 5회의 검사 시작부터 이미지 발행 완료까지 걸린 시간의 중앙값으로 비교한다.
 
-CI에는 PostgreSQL 서비스·Chromium 설치·테스트 타입 검사·DB/HTTP 통합·브라우저·환경 분리·이미지 기동 검사를 넣지 않는다. 필요한 통합 검사는 개발자가 기존 `pnpm test:hard`, `pnpm test:browser`, 아래 격리 배포 도구로 별도 실행한다. 운영 DB 접속 정보·Discord/Riot 자격 증명·배포 키도 CI에 전달하지 않는다. 원격 Actions 통과 여부는 해당 push의 실제 실행 결과로 확인한다.
+테스트 타입과 전체 통합 검사는 개발자가 `pnpm check:tests`, `pnpm test:hard`, `pnpm test:browser`, 아래 격리 배포 도구로 별도 실행한다. [페이지 전환 성능 비교](web/performance.md)는 동일 장비에서 두 빌드를 직접 측정한다. 운영 DB 접속 정보·Discord/Riot 자격 증명·배포 키는 CI에 전달하지 않는다. 원격 Actions 통과 여부는 해당 push의 실제 실행 결과로 확인한다.
 
 ### 서비스별 앱 이미지
 

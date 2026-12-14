@@ -10,11 +10,15 @@ const mode = process.argv[2];
 const options = process.argv.slice(3).filter((a) => a !== '--');
 const baseline = mode === 'baseline';
 const regression = mode === 'regression';
+const menuOnly = options.includes('--guild-list');
 const suites = [
     'api/hard/http/auth',
     'api/hard/http/guild-view-refresh',
     'browser/preload',
     'browser/navigation-motion',
+    'browser/ranking',
+    'browser/privacy',
+    'browser/champion-preferences',
     'browser/workflow-navigation',
     'browser/stats-live',
     'browser/auction-operations',
@@ -34,7 +38,7 @@ const directory = join(root, 'artifacts/performance');
 mkdirSync(directory, { recursive: true });
 const regressionFile = join(directory, 'regression.json');
 if (regression) rmSync(regressionFile, { force: true });
-if (baseline && existsSync(join(directory, 'baseline.json')))
+if (baseline && existsSync(join(directory, menuOnly ? 'baseline-guild-list.json' : 'baseline.json')))
     throw new Error('기준 파일이 이미 있습니다. 새 측정이 필요하면 기존 기준 파일을 먼저 보관하세요.');
 if (existsSync(join(web, '.env.test'))) process.loadEnvFile(join(web, '.env.test'));
 if (!process.env.TEST_DATABASE_URL) throw new Error('격리 테스트용 TEST_DATABASE_URL이 필요합니다.');
@@ -102,7 +106,7 @@ try {
                 [
                     ...common,
                     '--test',
-                    '--test-concurrency=1',
+                    '--test-concurrency=2',
                     ...suites.map((file) => 'tests/' + file + '.test.ts')
                 ],
                 { cwd: web, stdio: 'inherit', env }
@@ -118,7 +122,11 @@ try {
     } else {
         execFileSync(
             process.execPath,
-            [...common, 'tests/performance/measure.ts', ...options.filter((a) => !a.startsWith('--ref='))],
+            [
+                ...common,
+                menuOnly ? 'tests/performance/guild-list.ts' : 'tests/performance/measure.ts',
+                ...options.filter((a) => !a.startsWith('--ref=') && a !== '--guild-list')
+            ],
             {
                 cwd: web,
                 stdio: 'inherit',

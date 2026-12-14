@@ -11,6 +11,8 @@
 | `pnpm test:hard:http` | `tests/api/hard/http` | 웹 빌드 후 SvelteKit 자식 프로세스와 격리 PostgreSQL |
 | `pnpm test:hard` | DB·HTTP hard 전체 | 웹 빌드는 실행 시작 시 한 번 수행 |
 | `pnpm test:browser` | `tests/browser` | 웹 빌드 후 격리 PostgreSQL·SvelteKit 앱·Chromium으로 실제 사용자 조작 검증 |
+| `pnpm perf:regression` | [페이지 전환 회귀 검사](web/performance.md) | 같은 빌드에서 인증·소속 HTTP 검사와 관련 브라우저 시나리오 실행 |
+| `pnpm perf:baseline` · `pnpm perf:test` | [페이지 전환 성능 비교](web/performance.md) | 격리 PostgreSQL·Chromium에서 기준 커밋과 작업 트리를 각각 측정 |
 | `pnpm test` | 웹 API lite + 기존 최상위 `tests/*.test.ts` + 봇 테스트 | 프론트 목·표현·ROFL 파서 회귀도 보존 |
 | `pnpm test:db` | DB hard | 기존 명령의 호환 별칭 |
 | `pnpm check:tests` | 웹·봇 테스트 TypeScript | 타입만 검사. 테스트 함수·DB·앱을 실행하지 않음 |
