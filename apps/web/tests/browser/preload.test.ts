@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium } from 'playwright';
+import { HTTP_IDS, assertAction } from '../api/support/http.ts';
+import { prepareHttpAuctionFixture } from '../api/support/http-auction-fixtures.ts';
+import { createHttpMatchResultFixture } from '../api/support/http-match-fixtures.ts';
+import { appErrors, createBrowserFixture, sessionContext } from './support/browser.ts';
+
+const home = '/g/' + HTTP_IDS.guild;
+const rail = 'nav[aria-label="서버 메뉴"]';
+
+test('호버 직후 클릭할 때 전환 캡처 중 같은 데이터를 다시 요청하지 않는다', async (t) => {
+    const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });
+    // 프레임이 늦은 기기에서도 호버 타이머와 전환 캡처가 겹치도록 제어한다.
+    await page.addInitScript(() => {
+        const start = document.startViewTransition.bind(document);
+        document.startViewTransition = (update) =>
+            start(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 80));
+                if (typeof update === 'function') await update();
+                else await update?.update?.();
+            });
+    });
+    await page.goto(url + home, { waitUntil: 'networkidle' });
+    const target = page.locator(rail + ' a[href="' + home + '/matches"]');
+    const requests: string[] = [];
+    page.on('request', (r) => {
+        if (new URL(r.url()).pathname === home + '/matches/__data.json') requests.push(r.url());
+    });
+    const data = page.waitForResponse((r) => r.url().includes('/matches/__data.json'));
+    await target.hover();
+    await (await data).finished();
+    // 클릭 좌표를 다시 맞추는 순간 mousemove가 한 번 더 발생한다.
+    await target.click();
+    await page.locator('#done-matches').waitFor();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(errors, []);
+});
+
+test('관리·경매 링크에 머물러도 실시간 데이터 조회나 최근 서버 변경을 일으키지 않는다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 1440, userId: HTTP_IDS.manager });
+    const auction = await prepareHttpAuctionFixture(f);
+    const page = f.page;
+    await page.goto(f.url + auction.path.replace(/\/auction$/, ''), { waitUntil: 'networkidle' });
+    const before = await f.context.cookies();
+    const calls: string[] = [];
+    page.on('request', (r) => {
+        if (r.url().includes('__data.json') || r.url().includes('/auction/live')) calls.push(r.url());
+    });
+    await page.locator(rail + ' a[href$="/admin"]').hover();
+    await page.waitForTimeout(300);
+    const link = page.locator('main a[href$="/auction"]').first();
+    await link.hover();
+    await page.waitForTimeout(300);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await f.context.cookies(), before);
+    // 세션이 사라진 시점에는 과거 관리 버튼과 계정 정보를 재사용하지 않는다.
+    await f.context.clearCookies();
+    await link.click();
+    await page.waitForURL(f.url + auction.path);
+    await page.locator('main [data-scrim-board]').waitFor();
+    assert.equal(await page.locator(rail + ' a[href$="/admin"]').count(), 0);
+    assert.equal(await page.getByRole('button', { name: '계정 메뉴' }).count(), 0);
+    assert.deepEqual(f.errors, []);
+});
+
+test('대진에서 경기 링크를 가리킨 동안 등록된 세트를 진입 즉시 표시한다', async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const f = await createHttpMatchResultFixture(t);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await sessionContext(context, f, f.manager.cookie);
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors = appErrors(page);
+    await page.goto(f.url + home + '/scrims/' + f.scrim.id + '/bracket', { waitUntil: 'networkidle' });
+    const link = page.locator('main a[href="' + f.path + '"]:visible').first();
+    await link.hover();
+    await page.waitForTimeout(300);
+    assertAction(await f.record(), 200);
+    await link.click();
+    await page.waitForURL(f.url + f.path);
+    await page.locator('main a[href*="/players/"]').first().waitFor();
+    assert.deepEqual(errors, []);
+});
+
+test('실패한 사전 요청과 중간에 취소한 탐색 뒤 마지막 선택만 표시한다', async (t) => {
+    const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });
+    await page.goto(url + home, { waitUntil: 'networkidle' });
+    const unhandled: string[] = [];
+    page.on('pageerror', (error) => unhandled.push(error.message));
+    const list = page.locator(rail + ' a[href$="/scrims"]');
+    const failure = page.waitForEvent('requestfailed', (r) => r.url().includes('/scrims/__data.json'));
+    await page.route('**/scrims/__data.json*', (r) => r.abort(), { times: 1 });
+    await list.hover();
+    await failure;
+    await page.mouse.move(700, 500);
+    const matches = page.locator(rail + ' a[href$="/matches"]');
+    const release = Promise.withResolvers<void>();
+    await page.route(
+        '**/matches/__data.json*',
+        async (route) => {
+            await release.promise;
+            await route.abort();
+        },
+        { times: 1 }
+    );
+    const request = page.waitForRequest((r) => r.url().includes('/matches/__data.json'));
+    try {
+        await matches.press('Enter');
+        await request;
+        await list.press('Enter');
+        await page.waitForURL(url + home + '/scrims');
+    } finally {
+        release.resolve();
+    }
+    await page.getByRole('heading', { name: '내전', level: 1, exact: true }).waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.equal(page.url(), url + home + '/scrims');
+    assert.deepEqual(unhandled, []);
+    // 의도적으로 끊은 두 fetch의 콘솔 진단만 허용한다.
+    assert.ok(errors.length <= 2);
+    assert.deepEqual(
+        errors.filter((message) => !message.startsWith('TypeError: Failed to fetch')),
+        []
+    );
+});
+
+test('100회 왕복 탐색 후 DOM과 힙이 계속 증가하지 않는다', { timeout: 120000 }, async (t) => {
+    const { page, context, url, errors } = await createBrowserFixture(t, { width: 1440 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(url + home + '/matches', { waitUntil: 'networkidle' });
+    const cdp = await context.newCDPSession(page);
+    const snapshots = [];
+    for (let i = 1; i <= 100; i++) {
+        const path = home + (i % 2 ? '/scrims' : '/matches');
+        await page.locator(rail + ' a[href="' + path + '"]').press('Enter');
+        await page.locator(rail + ' a[href="' + path + '"][aria-current="page"]').waitFor();
+        if (i % 20 === 0) {
+            await cdp.send('HeapProfiler.collectGarbage');
+            snapshots.push({
+                nodes: (await cdp.send('Memory.getDOMCounters')).nodes,
+                heap: (await cdp.send('Runtime.getHeapUsage')).usedSize
+            });
+        }
+    }
+    t.diagnostic(JSON.stringify(snapshots));
+    const first = snapshots[0]!,
+        last = snapshots.at(-1)!;
+    assert.ok(last.nodes <= first.nodes * 1.2 + 100);
+    assert.ok(last.heap <= first.heap * 1.2 + 1024 * 1024);
+    assert.deepEqual(errors, []);
+});

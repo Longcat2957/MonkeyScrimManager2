@@ -180,3 +180,59 @@ test('HTTP: 비로그인 사용자는 공개 열람과 내부 이동 중 Discord
     assert.equal(permission(nodes[4], 'scrim'), false);
     assert.deepEqual(discordCalls(f), []);
 });
+
+test('동시에 들어오는 만료된 서버 조회끼리만 Discord 갱신을 공유한다', async (t) => {
+    const member = memberUrl + HTTP_IDS.manager;
+    const f = await createHttpFixture(t, [
+        {
+            method: 'GET',
+            url: member,
+            body: {
+                user: { id: HTTP_IDS.manager, username: '운영자', global_name: null, avatar: null },
+                roles: []
+            },
+            delayMs: 180
+        }
+    ]);
+    const { cookie } = await f.session(HTTP_IDS.manager);
+    await warmGuildList(f, cookie);
+    await expire(f);
+    const responses = await Promise.all(
+        ['/scrims', '/matches', '/stats'].map((path) => f.request(guildPath + path, { headers: { cookie } }))
+    );
+    for (const response of responses) {
+        assert.equal(response.status, 200);
+        await response.text();
+    }
+    assert.equal(discordCalls(f).filter((call) => call === member).length, 1);
+    await expire(f);
+    await (await f.request(guildPath + '/scrims', { headers: { cookie } })).text();
+    assert.equal(discordCalls(f).filter((call) => call === member).length, 2);
+});
+
+test('권한을 확인한 내부 이동은 느린 Discord 서버 선택 목록보다 본문을 먼저 전송한다', async (t) => {
+    const f = await createHttpFixture(t, [
+        {
+            method: 'GET',
+            url: 'https://discord.com/api/v10/users/@me/guilds?limit=200',
+            body: [{ id: HTTP_IDS.guild, name: 'HTTP 검증 서버', icon: null }],
+            delayMs: 550
+        }
+    ]);
+    const { cookie } = await f.session(HTTP_IDS.member);
+    const response = await f.request(guildPath + '/matches/__data.json', { headers: { cookie } });
+    assert.equal(response.status, 200);
+    const lines = (await response.text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+    assert.equal(lines[0].type, 'data');
+    assert.equal(lines[0].nodes.at(-1).type, 'data');
+    assert.match(JSON.stringify(lines[0].nodes[0]), /pendingGuilds/);
+    assert.ok(lines.some((row) => row.type === 'chunk' && JSON.stringify(row).includes(HTTP_IDS.guild)));
+    // 선택 목록을 실제로 필요로 하는 화면은 완성된 목록과 서버 이동 정책을 유지한다.
+    const next = await f.request('/servers', { headers: { cookie } });
+    assert.equal(next.status, 303);
+    assert.equal(next.headers.get('location'), guildPath);
+    assert.equal(discordCalls(f).filter((call) => call.includes('/users/@me/guilds')).length, 1);
+});
