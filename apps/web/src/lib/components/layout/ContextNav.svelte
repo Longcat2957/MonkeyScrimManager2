@@ -64,6 +64,8 @@
                 {:else}
                     <a
                         href={item.href}
+                        data-sveltekit-preload-code={item.href.endsWith('/admin') ? 'hover' : 'viewport'}
+                        data-sveltekit-preload-data={item.href.endsWith('/admin') ? 'tap' : undefined}
                         title={compact ? item.label : undefined}
                         aria-current={item.current ? 'page' : undefined}
                         onclick={onnavigate}

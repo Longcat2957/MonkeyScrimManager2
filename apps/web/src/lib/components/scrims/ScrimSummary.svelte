@@ -113,6 +113,8 @@
                 {:else}
                     <a
                         href={item.href}
+                        data-sveltekit-preload-code="viewport"
+                        data-sveltekit-preload-data={item.href.endsWith('/auction') ? 'tap' : undefined}
                         class={[
                             base,
                             'metal-edge bg-surface text-ink-2 no-underline focus-visible:-outline-offset-2'

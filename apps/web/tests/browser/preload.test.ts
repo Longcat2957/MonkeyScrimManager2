@@ -58,7 +58,7 @@ test('관리·경매 링크에 머물러도 실시간 데이터 조회나 최근
     await f.context.clearCookies();
     await link.click();
     await page.waitForURL(f.url + auction.path);
-    await page.locator('main [data-scrim-board]').waitFor();
+    await page.locator('main [data-scrim-stage="1"]').waitFor();
     assert.equal(await page.locator(rail + ' a[href$="/admin"]').count(), 0);
     assert.equal(await page.getByRole('button', { name: '계정 메뉴' }).count(), 0);
     assert.deepEqual(f.errors, []);
@@ -109,6 +109,12 @@ test('실패한 사전 요청과 중간에 취소한 탐색 뒤 마지막 선택
     try {
         await matches.press('Enter');
         await request;
+        // 서버 응답이 멈춘 동안에도 다시 화면을 그리고 다른 링크로 이동할 수 있다.
+        await page.waitForFunction(() => {
+            const content = document.querySelector<HTMLElement>('main .route-content');
+            return content && !content.style.viewTransitionName;
+        });
+        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
         await list.press('Enter');
         await page.waitForURL(url + home + '/scrims');
     } finally {

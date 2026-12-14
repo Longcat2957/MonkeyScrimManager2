@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { navigating } from '$app/state';
     import type { Snippet } from 'svelte';
     import { reflectLight } from '#lib/ui/ambient.ts';
     import AmbientBackdrop from './AmbientBackdrop.svelte';
@@ -10,7 +11,12 @@
     let accountHeight = $state(0);
 </script>
 
-<div class="min-h-dvh lg:grid lg:grid-cols-[auto_minmax(0,1fr)]" {@attach reflectLight}>
+<!-- 전환 캡처 중 이전 화면에 남아 있는 링크의 호버 타이머가 동일한 데이터를 다시 읽지 않게 한다. -->
+<div
+    data-sveltekit-preload-data={navigating.to ? 'tap' : 'hover'}
+    class="min-h-dvh lg:grid lg:grid-cols-[auto_minmax(0,1fr)]"
+    {@attach reflectLight}
+>
     <AppHeader bind:accountHeight />
     <div class="flex min-h-dvh min-w-0 flex-col" style:--account-height={`${accountHeight}px`}>
         <main

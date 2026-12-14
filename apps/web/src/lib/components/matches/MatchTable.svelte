@@ -41,7 +41,7 @@
     </span>
 {/snippet}
 
-<section aria-labelledby="done-matches" class="@container min-w-0">
+<section data-sveltekit-preload-code="viewport" aria-labelledby="done-matches" class="@container min-w-0">
     <header class="flex items-baseline gap-2 border-b border-line-strong pb-2">
         <h2 id="done-matches" class="text-lg font-bold">완료된 경기</h2>
         <span class="text-ui text-muted tabular-nums">{count}</span>

@@ -1,4 +1,4 @@
-import { onNavigate } from '$app/navigation';
+import { beforeNavigate, onNavigate, type Navigation } from '$app/navigation';
 import { page } from '$app/state';
 import { guildNavItems } from '#lib/components/layout/navigation.ts';
 
@@ -6,7 +6,41 @@ export function initRouteMotion() {
     let active: ViewTransition | undefined;
     let arrival: Animation | undefined;
 
-    onNavigate(({ from, to, complete }) => {
+    let early:
+        | { complete: Promise<void>; captured: Promise<void>; finish: (commit?: boolean) => void }
+        | undefined;
+
+    // 데이터 요청과 이전 본문 캡처를 겹친다. 응답이 느리면 브라우저의 그리기와 입력을
+    // 먼저 풀고, 실제 이동이 준비됐을 때 현재 화면에서 다시 시작한다.
+    beforeNavigate((nav) => {
+        if (nav.willUnload || nav.shallow || (nav.type !== 'link' && nav.type !== 'popstate')) return;
+        if (!document.startViewTransition || !Promise.withResolvers) return;
+        early?.finish();
+        const stop = Promise.withResolvers<void>();
+        const captured = start(nav, stop.promise);
+        if (!captured || typeof captured === 'function') return;
+        const finish = (commit = false) => {
+            window.clearTimeout(timer);
+            early = undefined;
+            if (!commit) {
+                active?.skipTransition();
+                active = undefined;
+                stop.resolve();
+            }
+        };
+        const timer = window.setTimeout(finish, 75);
+        early = { complete: nav.complete, captured, finish };
+    });
+
+    onNavigate((nav) => {
+        const pending = early;
+        const commit = pending?.complete === nav.complete;
+        pending?.finish(commit);
+        if (pending && commit) return pending.captured;
+        return start(nav);
+    });
+
+    function start({ from, to, complete }: Navigation, stop?: Promise<void>) {
         active?.skipTransition();
         active = undefined;
         arrival?.cancel();
@@ -61,10 +95,11 @@ export function initRouteMotion() {
         const { promise, resolve } = Promise.withResolvers<void>();
         departing.style.viewTransitionName = stageMove ? 'departing-board' : 'departing-menu-page';
         const transition = document.startViewTransition(async () => {
-            departing.style.removeProperty('view-transition-name');
+            if (active === transition || !active) departing.style.removeProperty('view-transition-name');
             resolve();
+            if (active !== transition) return;
             try {
-                await complete;
+                await (stop ? Promise.race([complete, stop]) : complete);
             } catch {
                 // 더 최근 이동이 이 탐색을 취소하면 이전 본문을 다시 그리지 않는다.
                 transition.skipTransition();
@@ -81,5 +116,5 @@ export function initRouteMotion() {
             })
             .catch(() => {});
         return promise;
-    });
+    }
 }

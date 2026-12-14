@@ -203,6 +203,8 @@
     </header>
     {#if match.matchId && !editing}
         <a
+            data-sveltekit-preload-code="viewport"
+            data-sveltekit-preload-data="tap"
             href={resolve('/g/[guildId]/matches/[matchId]', { guildId, matchId: match.matchId })}
             class="grid divide-y divide-line hover:bg-surface-hover focus-visible:outline-offset-[-2px] @min-[36rem]/match:grid-cols-2 @min-[36rem]/match:divide-x @min-[36rem]/match:divide-y-0"
         >
