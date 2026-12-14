@@ -39,6 +39,22 @@ export async function createHttpMatchResultFixture(
             url: `https://asia.api.riotgames.com/riot/account/v1/accounts/by-puuid/${person.puuid}`,
             body: { puuid: person.puuid, gameName: person.gameName, tagLine: person.tagLine }
         },
+        // 경매가 열린 채로 백그라운드 갱신 주기를 넘겨도 테스트 계정만 조회한다.
+        {
+            method: 'GET',
+            url: `https://asia.api.riotgames.com/riot/account/v1/region/by-game/lol/by-puuid/${person.puuid}`,
+            body: { puuid: person.puuid, game: 'lol', region: 'kr' }
+        },
+        {
+            method: 'GET',
+            url: `https://kr.api.riotgames.com/lol/league/v4/entries/by-puuid/${person.puuid}`,
+            body: []
+        },
+        {
+            method: 'GET',
+            url: `https://asia.api.riotgames.com/lol/match/v5/matches/by-puuid/${person.puuid}/ids?queue=420&count=20`,
+            body: []
+        },
         {
             method: 'GET',
             url: `https://discord.com/api/v10/guilds/${HTTP_IDS.guild}/members/${person.userId}`,

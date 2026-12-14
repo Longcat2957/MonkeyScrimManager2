@@ -54,7 +54,8 @@
                 if (loading || failed || !board?.hasMore) return;
                 void loadMore();
             },
-            { root, rootMargin: '0px 0px 120px 0px' }
+            // 한 줄짜리 10행도 맨 위에서는 다음 쪽을 요청하지 않게 두 행보다 작게 잡는다.
+            { root, rootMargin: '0px 0px 64px 0px' }
         );
         observer.observe(target);
         return () => observer.disconnect();

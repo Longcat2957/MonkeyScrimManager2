@@ -1,13 +1,65 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
-import { HTTP_IDS, assertAction } from '../api/support/http.ts';
+import { HTTP_IDS, assertAction, createHttpFixture } from '../api/support/http.ts';
 import { prepareHttpAuctionFixture } from '../api/support/http-auction-fixtures.ts';
 import { createHttpMatchResultFixture } from '../api/support/http-match-fixtures.ts';
 import { appErrors, createBrowserFixture, sessionContext } from './support/browser.ts';
 
 const home = '/g/' + HTTP_IDS.guild;
 const rail = 'nav[aria-label="서버 메뉴"]';
+
+test('모바일 메뉴를 열자마자 선택한 링크는 첫 프레임 뒤에도 포커스를 유지한다', async (t) => {
+    const { page, url, errors } = await createBrowserFixture(t, { width: 390 });
+    await page.goto(url + home, { waitUntil: 'networkidle' });
+    const selector = rail + ' a[href$="/matches"]';
+    await page.getByRole('button', { name: '메뉴', exact: true }).evaluate(async (button, target) => {
+        (button as HTMLButtonElement).click();
+        // 메뉴가 구성된 직후, 초기 포커스 이동이 예약된 프레임보다 먼저 선택한다.
+        await Promise.resolve();
+        document.querySelector<HTMLAnchorElement>(target)!.focus();
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }, selector);
+    assert.equal(await page.locator(selector).evaluate((a) => document.activeElement === a), true);
+    await page.keyboard.press('Enter');
+    await page.locator('#done-matches').waitFor();
+    assert.deepEqual(errors, []);
+});
+
+test('서버 선택 목록을 기다리는 동안 경기 기록을 표시하고 열린 메뉴도 갱신한다', async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const f = await createHttpFixture(t, [
+        {
+            method: 'GET',
+            url: 'https://discord.com/api/v10/users/@me/guilds?limit=200',
+            body: [HTTP_IDS.guild, HTTP_IDS.otherGuild].map((id) => ({
+                id,
+                name: 'HTTP 검증 서버',
+                icon: null
+            })),
+            delayMs: 1600
+        }
+    ]);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await sessionContext(context, f, (await f.session(HTTP_IDS.member)).cookie);
+    // 다른 탭에서 로그인한 경우처럼 첫 공개 방문 뒤에 세션을 연결한다.
+    const cookies = await context.cookies();
+    await context.clearCookies();
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = appErrors(page);
+    await page.goto(f.url + home, { waitUntil: 'networkidle' });
+    await context.addCookies(cookies);
+    await page.locator(rail + ' a[href$="/matches"]').press('Enter');
+    await page.locator('#done-matches').waitFor();
+    await page.getByRole('button', { name: '서버 선택', exact: true }).click();
+    const menu = page.getByRole('menu', { name: '서버 선택' });
+    await menu.getByText('서버 목록을 불러오는 중…').waitFor();
+    await menu.locator('button:enabled').waitFor();
+    assert.equal(await menu.getByRole('menuitem').count(), 2);
+    assert.deepEqual(errors, []);
+});
 
 test('호버 직후 클릭할 때 전환 캡처 중 같은 데이터를 다시 요청하지 않는다', async (t) => {
     const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });

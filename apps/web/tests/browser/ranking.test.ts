@@ -97,11 +97,8 @@ async function fixture(
         }
         await route.fallback();
     });
-    // SSR에 없는 데스크톱 워드마크로 마운트를 확인한 뒤 검증할 화면 폭으로 이동한다.
-    await browser.page.setViewportSize({ width: 1440, height: 1000 });
-    await browser.page.goto(browser.url + '/docs');
-    await browser.page.locator('header .font-brand').waitFor();
-    await browser.page.setViewportSize({ width, height: 1000 });
+    // 워드마크는 SSR에도 있다. 초기 모듈이 로드된 뒤 내부 이동을 시작해야 데이터 응답을 교체할 수 있다.
+    await browser.page.goto(browser.url + '/docs', { waitUntil: 'networkidle' });
     await navigate(browser.page, browser.url, guildPath());
     await rankingList(browser.page).waitFor();
     return { ...browser, calls, sources };

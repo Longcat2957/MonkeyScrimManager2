@@ -81,6 +81,8 @@ export function overlay({ open, label, onclose }: OverlayOptions): Attachment<HT
         let attempts = 0;
         const moveFocus = () => {
             if (top() !== entry) return;
+            // 첫 프레임 전에 사용자가 이미 선택한 링크나 버튼에서 포커스를 빼앗지 않는다.
+            if (document.activeElement !== node && node.contains(document.activeElement)) return;
             if (!focusFirst(node) && ++attempts < 30) frame = requestAnimationFrame(moveFocus);
         };
         frame = requestAnimationFrame(moveFocus);

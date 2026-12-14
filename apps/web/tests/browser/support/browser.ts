@@ -35,6 +35,9 @@ export async function sessionContext(
             ...request.headers(),
             'x-forwarded-proto': 'https'
         };
+        // 브라우저가 스트림을 바로 읽고, 화면을 닫으면 남은 사전 요청도 함께 취소하게 한다.
+        if (request.method() === 'GET' && new URL(request.url()).pathname.endsWith('/__data.json'))
+            return route.continue({ headers });
         if (request.method() === 'POST') headers.origin = fixture.origin;
         await route.fulfill({ response: await route.fetch({ headers, maxRedirects: 0 }) });
     });
