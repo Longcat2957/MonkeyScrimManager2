@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,6 +9,19 @@ const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8'
 const mode = process.argv[2];
 const options = process.argv.slice(3).filter((a) => a !== '--');
 const baseline = mode === 'baseline';
+const regression = mode === 'regression';
+const suites = [
+    'api/hard/http/auth',
+    'api/hard/http/guild-view-refresh',
+    'browser/preload',
+    'browser/navigation-motion',
+    'browser/workflow-navigation',
+    'browser/stats-live',
+    'browser/auction-operations',
+    'browser/rofl-results',
+    'browser/record-seasons',
+    'browser/scrim-lifecycle'
+];
 const ref = options.find((a) => a.startsWith('--ref='))?.slice(6);
 if (!baseline && ref) throw new Error('기준 빌드에만 --ref를 지정할 수 있습니다.');
 const revision = git(
@@ -19,6 +32,8 @@ const revision = git(
 );
 const directory = join(root, 'artifacts/performance');
 mkdirSync(directory, { recursive: true });
+const regressionFile = join(directory, 'regression.json');
+if (regression) rmSync(regressionFile, { force: true });
 if (baseline && existsSync(join(directory, 'baseline.json')))
     throw new Error('기준 파일이 이미 있습니다. 새 측정이 필요하면 기존 기준 파일을 먼저 보관하세요.');
 if (existsSync(join(web, '.env.test'))) process.loadEnvFile(join(web, '.env.test'));
@@ -77,26 +92,45 @@ try {
             'shared',
             'pnpm-lock.yaml'
         );
-    execFileSync(
-        process.execPath,
-        [
-            '--experimental-strip-types',
-            '--import',
-            './tests/api/support/network-guard.mjs',
-            'tests/performance/measure.ts',
-            ...options.filter((a) => !a.startsWith('--ref='))
-        ],
-        {
-            cwd: web,
-            stdio: 'inherit',
-            env: {
-                ...env,
-                PERF_BUILD: pathToFileURL(join(source, 'build/handler.js')).href,
-                PERF_MODE: mode,
-                PERF_REVISION: revision + (dirty ? '+worktree' : '')
-            }
+    const build = revision + (dirty ? '+worktree' : '');
+    const common = ['--experimental-strip-types', '--import', './tests/api/support/network-guard.mjs'];
+    if (regression) {
+        let pass = false;
+        try {
+            execFileSync(
+                process.execPath,
+                [
+                    ...common,
+                    '--test',
+                    '--test-concurrency=1',
+                    ...suites.map((file) => 'tests/' + file + '.test.ts')
+                ],
+                { cwd: web, stdio: 'inherit', env }
+            );
+            pass = true;
+        } finally {
+            writeFileSync(
+                regressionFile,
+                JSON.stringify({ revision: build, pass, suites, date: new Date().toISOString() }, null, 2) +
+                    '\n'
+            );
         }
-    );
+    } else {
+        execFileSync(
+            process.execPath,
+            [...common, 'tests/performance/measure.ts', ...options.filter((a) => !a.startsWith('--ref='))],
+            {
+                cwd: web,
+                stdio: 'inherit',
+                env: {
+                    ...env,
+                    PERF_BUILD: pathToFileURL(join(source, 'build/handler.js')).href,
+                    PERF_MODE: mode,
+                    PERF_REVISION: build
+                }
+            }
+        );
+    }
 } finally {
     rmSync(scratch, { recursive: true, force: true });
 }

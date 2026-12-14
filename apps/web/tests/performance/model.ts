@@ -88,11 +88,16 @@ export function compare(base: Run, candidate: Run) {
 
 export function evaluate(base: Run, candidate: Run) {
     const rows = compare(base, candidate);
-    const plans = candidate.environment.profiles.length * Object.keys(scenarios).length;
-    if (rows.length !== plans || rows.some((r) => !Object.hasOwn(scenarios, r.key.split('/')[1]!)))
+    const profiles = candidate.environment.profiles;
+    const plans = profiles.flatMap((p) => Object.keys(scenarios).map((id) => p + '/' + id));
+    if (rows.length !== plans.length || rows.some((r) => !plans.includes(r.key)))
         throw new Error('필수 이동 경로가 누락되었습니다.');
     function totals(run: Run) {
-        if (run.initial.length !== run.environment.rounds * run.environment.profiles.length * 2)
+        const visits = run.environment.rounds * 2;
+        if (
+            run.initial.length !== visits * profiles.length ||
+            profiles.some((profile) => run.initial.filter((row) => row.profile === profile).length !== visits)
+        )
             throw new Error('첫 방문 측정 수가 일치하지 않습니다.');
         const hits = run.samples.filter((s) => s.preload && s.profile === 'hover');
         return {
@@ -102,6 +107,10 @@ export function evaluate(base: Run, candidate: Run) {
             ),
             ready: percentile(
                 run.samples.map((s) => s.ready),
+                0.95
+            ),
+            settled: percentile(
+                run.samples.map((s) => s.settled),
                 0.95
             ),
             first: percentile(

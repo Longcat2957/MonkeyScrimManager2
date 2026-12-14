@@ -75,3 +75,11 @@ test('다른 브라우저나 누락된 경로를 비교해 통과시키지 않�
     after.samples.pop();
     assert.throws(() => evaluate(run(), after), /시나리오/);
 });
+
+test('양쪽에서 같은 조건이 잘못 수집돼도 정상 결과로 취급하지 않는다', () => {
+    const invalid = run();
+    invalid.initial[0]!.profile = 'mobile';
+    assert.throws(() => evaluate(invalid, invalid), /첫 방문/);
+    invalid.samples[0]!.profile = 'keyboard';
+    assert.throws(() => evaluate(invalid, invalid), /경로/);
+});

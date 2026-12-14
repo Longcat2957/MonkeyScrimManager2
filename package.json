@@ -30,7 +30,7 @@
         "perf:test": "node apps/web/tests/performance/run.mjs candidate",
         "perf:compare": "node --experimental-strip-types apps/web/tests/performance/report.ts compare",
         "perf:report": "node --experimental-strip-types apps/web/tests/performance/report.ts report",
-        "perf:regression": "pnpm --filter @msm2/web test:browser --file=browser/preload.test.ts --file=browser/navigation-motion.test.ts --file=browser/workflow-navigation.test.ts --file=browser/stats-live.test.ts --file=browser/auction-operations.test.ts --file=browser/rofl-results.test.ts --file=browser/record-seasons.test.ts --file=browser/scrim-lifecycle.test.ts",
+        "perf:regression": "node apps/web/tests/performance/run.mjs regression",
         "test:browser": "pnpm --filter @msm2/web test:browser",
         "check:tests": "pnpm --filter @msm2/web check:tests && pnpm --filter @msm2/bot check:tests",
         "format": "oxfmt --write .",

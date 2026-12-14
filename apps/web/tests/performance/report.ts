@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { evaluate, scenarios, type Run, type Scenario } from './model.ts';
 
@@ -12,9 +12,19 @@ const escape = (value: string) =>
 const ms = (value: number) => value.toFixed(1);
 const kb = (value: number) => (value / 1024).toFixed(1);
 const change = (old: number, next: number) => (old ? ((next / old - 1) * 100).toFixed(1) + '%' : '—');
-const normal = base.environment.rounds >= 20;
+const regressionFile = new URL('regression.json', dir);
+const saved = existsSync(regressionFile) ? JSON.parse(readFileSync(regressionFile, 'utf8')) : null;
+const regression = saved?.revision === current.revision && !current.revision.includes('+') ? saved : null;
+const normal =
+    base.environment.rounds >= 20 &&
+    ['click', 'hover'].every((p) => current.environment.profiles.some((profile) => profile === p));
 const pass = checks.every((c) => c.pass);
-const label = normal ? (pass ? '목표 충족' : '목표 미달') : '예비 측정 · 표본 부족';
+const label = normal
+    ? pass
+        ? '성능 목표 충족'
+        : '성능 목표 미달'
+    : '예비 측정 · 반복 횟수 또는 입력 조건 부족';
+const regressionLabel = regression ? (regression.pass ? '통과' : '실패') : '같은 커밋의 검사 결과 없음';
 const metric = (name: string, before: number, after: number) =>
     `<tr><th>${name}</th><td>${ms(before)}</td><td>${ms(after)}</td><td>${change(before, after)}</td></tr>`;
 const max = Math.max(...rows.flatMap((row) => [row.base.visible[1]!, row.candidate.visible[1]!]), 1);
@@ -49,8 +59,9 @@ const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="v
 <main><h1>화면 전환 성능 비교</h1><p>기준 ${info(base)}<br>후보 ${info(current)}<br>Chromium ${escape(current.environment.browser)} · ${escape(current.environment.cpu)} · 각 ${current.environment.rounds}회</p>
 <h2>${label}</h2><ul>${checks.map((c) => `<li><strong class="${c.pass ? '' : 'fail'}">${c.pass ? '충족' : '미달'}</strong>　${c.label}</li>`).join('')}</ul>
 <table><tr><th>전체 표본</th><th>기준</th><th>후보</th><th>변화</th></tr>
-${metric('본문 표시 p95 (ms)', a.visible, b.visible)}${metric('조작 가능 p95 (ms)', a.ready, b.ready)}${metric('첫 콘텐츠 표시 p95 (ms)', a.first, b.first)}${a.hit !== null && b.hit !== null ? metric('사전 로딩 완료 시 p95 (ms)', a.hit, b.hit) : ''}
+${metric('본문 표시 p95 (ms)', a.visible, b.visible)}${metric('조작 가능 p95 (ms)', a.ready, b.ready)}${metric('전환 완료 p95 (ms)', a.settled, b.settled)}${metric('첫 콘텐츠 표시 p95 (ms)', a.first, b.first)}${a.hit !== null && b.hit !== null ? metric('사전 로딩 완료 시 p95 (ms)', a.hit, b.hit) : ''}
 ${metric('총 전송량 (KiB)', a.bytes / 1024, b.bytes / 1024)}${metric('미사용 호버 전송량 (KiB)', base.sweep.bytes / 1024, current.sweep.bytes / 1024)}${metric('중복 데이터 요청', a.duplicates, b.duplicates)}${metric('전환 중 Discord 호출', a.discord, b.discord)}${metric('긴 작업 수', a.tasks, b.tasks)}</table>
+<h2>기능 회귀 검사 · ${regressionLabel}</h2>${regression ? `<details><summary>HTTP 및 브라우저 검사 ${regression.suites.length}개 파일 · ${escape(regression.date)}</summary><ul>${regression.suites.map((s: string) => '<li>' + escape(s) + '</li>').join('')}</ul></details>` : '<p>커밋된 후보에서 pnpm perf:regression을 실행한 뒤 보고서를 다시 생성하세요.</p>'}
 <h2>후보 메모리 추이</h2><p>화면 전환 직후 JS 힙 사용량입니다. 반복 이동 시 누수 여부는 별도 회귀 테스트에서 확인합니다.</p>${graph(
     current.samples.map((s) => s.heap / 1048576),
     '#7957b1'
@@ -60,12 +71,12 @@ writeFileSync(new URL('report.html', dir), html);
 writeFileSync(
     new URL('comparison.json', dir),
     JSON.stringify(
-        { label, baseline: base.revision, candidate: current.revision, a, b, checks, rows },
+        { label, baseline: base.revision, candidate: current.revision, a, b, checks, regression, rows },
         null,
         2
     ) + '\n'
 );
 console.table({ 기준: a, 후보: b });
 console.table(checks);
-console.log(label, fileURLToPath(new URL('report.html', dir)));
-if (process.argv[2] === 'compare' && (!normal || !pass)) process.exitCode = 1;
+console.log(label, '· 회귀 검사', regressionLabel, fileURLToPath(new URL('report.html', dir)));
+if (process.argv[2] === 'compare' && (!normal || !pass || regression?.pass !== true)) process.exitCode = 1;
