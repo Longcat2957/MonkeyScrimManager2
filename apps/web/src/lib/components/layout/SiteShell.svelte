@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { page } from '$app/state';
+    import { reflectLight } from '#lib/ui/ambient.ts';
     import AmbientBackdrop from './AmbientBackdrop.svelte';
     import AppFooter from './AppFooter.svelte';
     import SiteHeader from './SiteHeader.svelte';
@@ -20,7 +21,7 @@
 {/snippet}
 
 {#if landing}
-    <div class="relative isolate flex min-h-dvh flex-col">
+    <div class="relative isolate flex min-h-dvh flex-col" {@attach reflectLight}>
         <AmbientBackdrop landing />
         {@render content()}
     </div>

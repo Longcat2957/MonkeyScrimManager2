@@ -5,10 +5,15 @@ import { HTTP_IDS } from '../api/support/http.ts';
 import { prepareHttpAuctionFixture } from '../api/support/http-auction-fixtures.ts';
 import { assertNoOverflow, createBrowserFixture } from './support/browser.ts';
 
-test('서버 홈의 빛은 마우스 입력 전부터 이탈 후까지 계속 떨어지고 패널 경계만 마우스를 따른다', async (t) => {
+test('마우스에 따라 주변 빛과 패널 경계가 밝아져도 낙하는 멈추지 않는다', async (t) => {
     const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });
     await page.goto(`${url}/g/${HTTP_IDS.guild}`, { waitUntil: 'networkidle' });
+    const rain = page.locator('[data-rain]');
     const light = page.locator('.falling-light').first();
+    assert.equal(await rain.locator('.shard:visible').count(), 4);
+    const highlight = () =>
+        rain.evaluate((element) => getComputedStyle(element).getPropertyValue('--rain-highlight'));
+    assert.equal(await highlight(), '0');
     const started = await light.evaluate((element) => {
         const animation = element.getAnimations()[0];
         return animation?.playState === 'running' ? animation.startTime : null;
@@ -36,9 +41,23 @@ test('서버 홈의 빛은 마우스 입력 전부터 이탈 후까지 계속 �
         ['none', 'none']
     );
     assert.equal(await page.locator('[data-rail-collapsed][data-lit]').count(), 0);
+    const mask = await rain.evaluate((element) => getComputedStyle(element).maskImage);
+    assert.match(mask, /radial-gradient/);
+    assert.equal(await highlight(), '1');
+    await page.mouse.move(upper.x + 20, upper.y);
+    await page.waitForFunction((previous) => {
+        const background = document.querySelector('[data-rain][data-lit]');
+        return background && getComputedStyle(background).maskImage !== previous;
+    }, mask);
 
     await page.mouse.move(1450, 1100);
     await page.locator('[data-lit]').first().waitFor({ state: 'detached' });
+    const duration = await rain.evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished));
+        return getComputedStyle(element).transitionDuration;
+    });
+    assert.equal(duration, '0.18s');
+    assert.equal(await highlight(), '0');
     const iteration = await light.evaluate(
         (element) => element.getAnimations()[0]?.effect?.getComputedTiming().currentIteration
     );
@@ -66,7 +85,32 @@ test('서버 홈의 빛은 마우스 입력 전부터 이탈 후까지 계속 �
     await page.mouse.move(upper.x, upper.y + upper.height);
     assert.equal(await page.locator('[data-lit]').count(), 0);
     assert.equal(await light.evaluate((element) => element.getAnimations().length), 0);
+    assert.equal(await rain.isVisible(), false);
     await assertNoOverflow(page, '서버 홈 반사광');
+    assert.deepEqual(errors, []);
+});
+
+test('좁은 소개 화면의 수정은 마우스 없이 낙하하고 동작 줄이기를 따른다', async (t) => {
+    const { page, url, errors } = await createBrowserFixture(t, { width: 390 });
+    await page.goto(url, { waitUntil: 'networkidle' });
+    const rain = page.locator('[data-rain]');
+    assert.equal(await rain.locator('.falling-light:visible').count(), 10);
+    const edges = await rain.locator('.falling-light:nth-child(-n + 6):visible').evaluateAll((lights) =>
+        lights.map((light) => ({
+            shard: light.classList.contains('shard'),
+            intensity: Number(getComputedStyle(light).getPropertyValue('--intensity'))
+        }))
+    );
+    assert.ok(edges.every(({ shard, intensity }) => intensity === (shard ? 1 : 0.8)));
+    const states = await rain
+        .locator('.shard:visible')
+        .evaluateAll((shards) => shards.map((shard) => shard.getAnimations()[0]?.playState));
+    assert.deepEqual(states, ['running', 'running']);
+    await page.mouse.move(310, 154);
+    await page.locator('[data-rain][data-lit]').waitFor();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await rain.waitFor({ state: 'hidden' });
+    await assertNoOverflow(page, '소개 화면 배경');
     assert.deepEqual(errors, []);
 });
 

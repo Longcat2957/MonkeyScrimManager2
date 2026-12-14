@@ -77,7 +77,7 @@
         </p>
         {#if scrim.hardFearless}
             <span
-                class="inline-flex items-center rounded-(--radius-small) border border-role-gold px-2 py-0.5 text-xs font-semibold text-role-gold"
+                class="inline-flex items-center rounded-(--radius-small) border border-role-gold bg-surface-2 px-2 py-0.5 text-xs font-semibold text-role-gold"
                 >하드 피어리스</span
             >
         {/if}

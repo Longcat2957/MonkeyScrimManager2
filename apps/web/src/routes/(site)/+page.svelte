@@ -65,7 +65,9 @@
     <section aria-labelledby="try-title" class="grid min-w-0 gap-4">
         <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h2 id="try-title" class="text-2xl font-bold tracking-[-0.02em]">한 판 진행해 보기</h2>
-            <p class="text-ui text-muted">연습용 가상 내전이에요. 새로고침하면 처음부터 다시 해요.</p>
+            <p class="text-ui text-ink-2 backdrop-blur-md">
+                연습용 가상 내전이에요. 새로고침하면 처음부터 다시 해요.
+            </p>
         </div>
         <div class="min-w-0" data-nosnippet>
             <TryScrim template={data.demoGame} />

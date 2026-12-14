@@ -2,26 +2,30 @@ import type { Attachment } from 'svelte/attachments';
 
 type Point = { x: number; y: number };
 
-// 패널 사이에서도 양쪽 모서리에 같은 광원이 비친다. 레일은 오른쪽 경계만 사용한다.
+// 같은 광원이 배경 전체와 패널 경계, 레일의 오른쪽 가장자리에 비친다.
 const radius = 136;
 
-function nearbyEdges(node: HTMLElement, point: Point) {
+function nearbySurfaces(node: HTMLElement, point: Point) {
     const nearby = new Map<HTMLElement, string>();
-    for (const panel of node.querySelectorAll<HTMLElement>('.panel, .metal-edge, [data-rail-collapsed]')) {
-        const { left, top, width, height } = panel.getBoundingClientRect();
+    const surfaces = node.querySelectorAll<HTMLElement>(
+        '[data-rain], .app-main :is(.panel, .metal-edge), [data-rail-collapsed]'
+    );
+    for (const surface of surfaces) {
+        const { left, top, width, height } = surface.getBoundingClientRect();
+        if (!width || !height) continue;
         const x = point.x - left;
         const y = point.y - top;
-        const distance = panel.hasAttribute('data-rail-collapsed')
+        const distance = surface.hasAttribute('data-rail-collapsed')
             ? width - x
             : Math.min(x, width - x, y, height - y);
-        if (width && height && Math.abs(distance) < radius) {
-            nearby.set(panel, `${radius}px at ${x}px ${y}px`);
+        if (distance > -radius && (distance < radius || surface.hasAttribute('data-rain'))) {
+            nearby.set(surface, `${radius}px at ${x}px ${y}px`);
         }
     }
     return nearby;
 }
 
-export const reflectEdges: Attachment<HTMLElement> = (node) => {
+export const reflectLight: Attachment<HTMLElement> = (node) => {
     const motion = matchMedia('(prefers-reduced-motion: no-preference) and (any-hover: hover)');
     let target: Point | undefined;
     let current: Point | undefined;
@@ -42,7 +46,7 @@ export const reflectEdges: Attachment<HTMLElement> = (node) => {
             distance < 0.5 ? target : { x: target.x - dx * (1 - follow), y: target.y - dy * (1 - follow) };
 
         // 레일 접기와 경매판 내부 스크롤에도 맞도록 모든 위치를 쓰기 전에 읽는다.
-        const next = nearbyEdges(node, current);
+        const next = nearbySurfaces(node, current);
         for (const panel of lit.keys()) {
             if (!next.has(panel)) panel.removeAttribute('data-lit');
         }
