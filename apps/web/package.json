@@ -30,6 +30,7 @@
         "@tailwindcss/vite": "^4.3.0",
         "@types/node": "^22",
         "@types/pg": "8.23.1",
+        "@types/three": "0.187.0",
         "devalue": "5.9.4",
         "drizzle-kit": "0.31.11",
         "playwright": "1.64.1",
@@ -44,7 +45,9 @@
         "#lib/*": "./src/lib/*"
     },
     "dependencies": {
+        "@dimforge/rapier3d-compat": "0.21.0",
         "drizzle-orm": "0.45.4",
-        "pg": "8.23.1"
+        "pg": "8.23.1",
+        "three": "0.187.0"
     }
 }

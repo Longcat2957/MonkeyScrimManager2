@@ -26,6 +26,7 @@
         "test:hard": "pnpm --filter @msm2/web test:hard",
         "test:hard:db": "pnpm --filter @msm2/web test:hard:db",
         "test:hard:http": "pnpm --filter @msm2/web test:hard:http",
+        "perf:pinball": "pnpm --filter @msm2/web exec node tests/run.mjs perf:browser --file=performance/pinball-browser.test.ts",
         "perf:baseline": "node apps/web/tests/performance/run.mjs baseline",
         "perf:test": "node apps/web/tests/performance/run.mjs candidate",
         "perf:compare": "node --experimental-strip-types apps/web/tests/performance/report.ts compare",

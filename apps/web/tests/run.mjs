@@ -11,10 +11,13 @@ const scopes = {
     hard: ['api/hard/db', 'api/hard/http'],
     'hard:db': ['api/hard/db'],
     'hard:http': ['api/hard/http'],
-    browser: ['browser']
+    browser: ['browser'],
+    'perf:browser': ['performance']
 };
 if (!Object.hasOwn(scopes, mode))
-    throw new Error('테스트 범위는 default, lite, hard, hard:db, hard:http, browser 중 하나여야 합니다.');
+    throw new Error(
+        '테스트 범위는 default, lite, hard, hard:db, hard:http, browser, perf:browser 중 하나여야 합니다.'
+    );
 
 // 이름 필터와 달리 파일 필터는 선택하지 않은 테스트의 프로세스와 모듈을 시작하지 않는다.
 const selected = new Set(args.filter((arg) => arg.startsWith('--file=')).map((arg) => arg.slice(7)));
@@ -32,7 +35,7 @@ for (const scope of scopes[mode]) {
 if (selected.size) throw new Error(`${mode} 범위에 없는 테스트 파일: ${[...selected].join(', ')}`);
 
 const hard = mode.startsWith('hard');
-const browser = mode === 'browser';
+const browser = mode === 'browser' || mode === 'perf:browser';
 const database = hard || browser;
 const http = browser || files.some((file) => file.startsWith('tests/api/hard/http/'));
 if (database) {

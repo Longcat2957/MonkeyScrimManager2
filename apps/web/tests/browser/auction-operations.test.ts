@@ -158,6 +158,7 @@ test(
         assert.equal(await dialog.getByRole('checkbox').count(), 19);
         await dialog.getByText('추첨에서 제외할 참가자', { exact: true }).waitFor();
         await capture(page, 'captain-pinball-exclusions-desktop');
+        await dialog.getByRole('combobox', { name: '경기장' }).selectOption('2D');
         const normalOrder = await drawPinball(start, 19, 29);
         await camera.waitFor();
         await dialog.getByText('마지막 3명 선발', { exact: true }).waitFor();
@@ -302,6 +303,7 @@ test(
         assert.equal(await page.getByRole('button', { name: '경매 시작', exact: true }).isEnabled(), true);
         await candidate(after[3]!).click();
         await trigger.click();
+        await dialog.getByRole('combobox', { name: '경기장' }).selectOption('2D');
         const lastOrder = await drawPinball(start, 17, 33);
         await apply.waitFor();
         const [last] = await assertPinballTail(dialog, lastOrder, [a.teams[3]!.name]);
@@ -338,6 +340,7 @@ test(
         assert.equal(await start.isDisabled(), true);
         await dialog.getByText('팀장 2명을 뽑으려면 1명이 더 필요해요.', { exact: true }).waitFor();
         for (let i = 0; i < 9; i++) await exclude.nth(i).press('Space');
+        await dialog.getByRole('combobox', { name: '경기장' }).selectOption('2D');
         const order = await drawPinball(start, 10, 17);
         await dialog.getByText('마지막 2명 선발', { exact: true }).waitFor();
         await page.clock.runFor(1200);
@@ -895,6 +898,187 @@ test(
         assert.equal(requests, leftCount);
         assert.equal(posts, 0);
         assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        assert.deepEqual(f.errors, []);
+    }
+);
+
+test(
+    '3D 팀장 핀볼은 같은 추첨을 개별 추적·평면 중계·건너뛰기에서도 일관되게 배정한다',
+    { timeout: 90_000 },
+    async (t) => {
+        const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
+        const a = await prepareHttpAuctionFixture(f, 4);
+        await linkAuctionNames(f.db, a.people);
+        const { page } = f;
+        const seed = 780196997;
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const workers: string[] = [];
+        page.on('worker', (w) => workers.push(w.url()));
+        await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+        assert.equal(workers.length, 0);
+        await page.clock.install({ time: new Date('2030-01-02T12:00:00Z') });
+        await page.clock.pauseAt(new Date('2030-01-02T12:00:01Z'));
+        await page.evaluate((seed) => {
+            const original = crypto.getRandomValues.bind(crypto);
+            crypto.getRandomValues = (array) => {
+                if (array instanceof Uint32Array && array.length === 1) {
+                    array[0] = seed;
+                    return array;
+                }
+                return original(array);
+            };
+        }, seed);
+        const trigger = page.getByRole('button', { name: '핀볼 추첨', exact: true });
+        const dialog = page.getByRole('dialog', { name: '팀장 핀볼 추첨' });
+        const start = dialog.getByRole('button', { name: '추첨 시작' });
+        const camera = dialog.getByRole('combobox', { name: '중계 카메라' });
+        const apply = dialog.getByRole('button', { name: '팀장 배정' });
+        const again = dialog.getByRole('button', { name: '다시 추첨' });
+        const skip = dialog.getByRole('button', { name: '결과 바로 보기' });
+        const result = dialog.getByRole('list', { name: '도착 순서' }).locator('strong');
+        await trigger.press('Enter');
+        await start.waitFor();
+        await capture(page, '3d-exclude');
+        assert.equal(await dialog.getByRole('combobox', { name: '경기장' }).inputValue(), '3D');
+        await start.press('Enter');
+        await dialog.getByText('출발선', { exact: true }).waitFor();
+        assert.equal(workers.length, 1);
+        const stage = dialog.locator('canvas').last();
+        assert.ok((await stage.boundingBox())!.width >= 850);
+        await capture(page, '3d-ready');
+        const names = (await camera.getByRole('option').allTextContents())
+            .slice(1)
+            .map((text) => text.replace(/^\d+ · /, ''));
+        assert.equal(names.length, 20);
+        const { initPhysics, simulate } = await import('../../src/lib/features/scrims/pinball3d/physics.ts');
+        await initPhysics();
+        const race = simulate(names.length, seed);
+        const expected = race.order.slice(-4).map((id) => names[id]!);
+        // 스킬과 접전 감속이 들어가도 물리 기록의 같은 장면을 검사한다.
+        const { playback, RESPAWN } = await import('../../src/lib/features/scrims/pinball3d/replay.ts');
+        const clock = playback(race, 4);
+        let current = 0;
+        async function advanceTo(time: number) {
+            let ms = current;
+            while (clock(Math.max(0, ms - 950) / 1000).time < time && ms < 70_000) ms += 10;
+            assert.ok(ms > current && ms < 70_000);
+            await page.clock.fastForward(ms - current);
+            current = ms;
+        }
+        await advanceTo(2);
+        await dialog.getByText('레이스 중', { exact: true }).waitFor();
+        await capture(page, '3d-running');
+        await advanceTo(7);
+        await capture(page, '3d-jump');
+        await advanceTo(10.35);
+        await capture(page, '3d-bowl');
+        await camera.selectOption({ index: race.order.at(-1)! + 1 });
+        await advanceTo(12);
+        await capture(page, '3d-follow');
+        await camera.selectOption({ index: 0 });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await advanceTo(14.9);
+        assert.ok((await stage.boundingBox())!.width <= 390);
+        assert.ok((await skip.boundingBox())!.y < 844);
+        await capture(page, '3d-mobile');
+        await advanceTo(race.skill.time - 0.04);
+        await capture(page, '3d-skill-mobile');
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await advanceTo(race.skill.time + 0.22);
+        await capture(page, '3d-skill');
+        const fall = race.falls.find((f) => f.time > race.skill.time + 1)!;
+        const [falling] = await camera.selectOption({ index: fall.id + 1 });
+        await advanceTo(fall.time + RESPAWN + 0.2);
+        assert.equal(await camera.inputValue(), falling);
+        await capture(page, '3d-recovery');
+        await camera.selectOption({ index: 0 });
+        await advanceTo(race.finishes[race.order.at(-5)!]! - 0.06);
+        await capture(page, '3d-finish');
+        const canvas = dialog.locator('canvas').first();
+        const lost = await canvas.evaluate((canvas) => {
+            const ctx = (canvas as HTMLCanvasElement).getContext('webgl2');
+            const extension = ctx?.getExtension('WEBGL_lose_context');
+            extension?.loseContext();
+            return !!extension;
+        });
+        if (lost) await dialog.getByRole('img', { name: /평면 중계/ }).waitFor();
+        await page.clock.fastForward(210);
+        await capture(page, '3d-flat');
+        await page.clock.fastForward(40000);
+        await apply.waitFor();
+        assert.deepEqual(await result.allTextContents(), expected);
+        assert.equal(await stage.count(), 0);
+        assert.ok((await dialog.boundingBox())!.width < 600);
+        await capture(page, '3d-result');
+        await again.press('Enter');
+        await start.press('Enter');
+        await skip.press('Enter');
+        await apply.waitFor();
+        assert.deepEqual(await result.allTextContents(), expected);
+        await again.press('Enter');
+        // 처음부터 WebGL을 쓸 수 없어도 추첨은 같은 물리 기록으로 재생한다.
+        await page.evaluate(() => {
+            const canvas = HTMLCanvasElement.prototype;
+            const original = canvas.getContext;
+            canvas.getContext = new Proxy(original, {
+                apply(fn, receiver, args) {
+                    if (args[0] === 'webgl2') {
+                        canvas.getContext = original;
+                        return null;
+                    }
+                    return Reflect.apply(fn, receiver, args);
+                }
+            });
+        });
+        await start.press('Enter');
+        await dialog.getByText('출발선', { exact: true }).waitFor();
+        await dialog.getByRole('img', { name: /평면 중계/ }).waitFor();
+        await camera.selectOption({ index: race.order[0]! + 1 });
+        current = 0;
+        await advanceTo(race.finishes[race.order[0]!]! + 0.15);
+        assert.equal(await camera.inputValue(), '');
+        await page.clock.fastForward(40000);
+        await apply.waitFor();
+        assert.deepEqual(await result.allTextContents(), expected);
+        await again.press('Enter');
+        const excluded = dialog.getByRole('checkbox').first();
+        await excluded.press('Space');
+        await page.evaluate(() => {
+            // 작업자를 만들지 못하는 환경을 한 번 재현한 뒤 실제 생성자를 복원한다.
+            const original = window.Worker;
+            window.Worker = new Proxy(original, {
+                construct() {
+                    window.Worker = original;
+                    throw new Error('작업자 초기화 불가');
+                }
+            });
+        });
+        await start.press('Enter');
+        await dialog.getByRole('alert').waitFor();
+        assert.ok(await excluded.isChecked());
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.evaluate(() => (document.documentElement.dataset.mode = 'primary'));
+        await capture(page, '3d-retry-mobile');
+        await start.press('Enter');
+        await dialog.getByText('출발선', { exact: true }).waitFor();
+        assert.equal(await camera.getByRole('option').count(), 20);
+        await capture(page, '3d-ready-mobile');
+        await dialog.getByRole('button', { name: '닫기' }).press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await trigger.press('Enter');
+        await start.press('Enter');
+        await apply.waitFor();
+        assert.deepEqual(await result.allTextContents(), expected);
+        await capture(page, '3d-result-mobile');
+        await apply.press('Enter');
+        for (const [i, team] of a.teams.entries())
+            await page
+                .getByRole('region', { name: team.name, exact: true })
+                .getByText(expected[i]!, { exact: true })
+                .waitFor();
         assert.deepEqual(f.errors, []);
     }
 );

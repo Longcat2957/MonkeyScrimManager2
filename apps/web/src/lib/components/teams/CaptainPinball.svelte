@@ -5,6 +5,8 @@
     import Dialog from '#lib/components/common/Dialog.svelte';
     import SelectField from '#lib/components/common/SelectField.svelte';
     import { createCaptainRace } from '#lib/features/scrims/captain-pinball.ts';
+    import CaptainPinball3D from './CaptainPinball3D.svelte';
+    import { marbleColor } from '#lib/features/scrims/pinball3d/palette.ts';
     import CaptainPinballTrack, { colors } from './CaptainPinballTrack.svelte';
     import type { AuctionTeamView, FormationPlayer } from '#lib/features/scrims/formation.ts';
 
@@ -32,7 +34,10 @@
     );
     let entered = '';
     let open = $state(false);
-    let phase = $state<'select' | 'ready' | 'running' | 'result'>('select');
+    let mode = $state('3D');
+    let failed = $state(false);
+    let phase = $state<'select' | 'loading' | 'ready' | 'running' | 'result'>('select');
+    const immersive = $derived(mode === '3D' && phase !== 'select' && phase !== 'result');
     let race = $state.raw<ReturnType<typeof createCaptainRace> | null>(null);
     let arrived = $state(0);
     let standings = $state<number[]>([]);
@@ -57,6 +62,7 @@
         stop();
         entered = lineup;
         race = null;
+        failed = false;
         phase = 'select';
         open = true;
         void tick().then(() => stageHeading?.focus({ preventScroll: true }));
@@ -64,13 +70,15 @@
 
     function start() {
         if (!open || phase !== 'select' || !canStart || entered !== lineup) return;
-        race = createCaptainRace(players.length);
+        failed = false;
         arrived = 0;
         standings = [];
-        phase = 'ready';
+        phase = mode === '3D' ? 'loading' : 'ready';
         follow = '';
         fast = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         void tick().then(() => stageHeading?.focus({ preventScroll: true }));
+        if (mode === '3D') return;
+        race = createCaptainRace(players.length);
         const releaseAt = performance.now() + 950;
         let previous = releaseAt;
         let remainder = 0;
@@ -126,6 +134,16 @@
         return false;
     }
 
+    function update3D(order: number[], crossed: number, done: boolean) {
+        if (!open || !available || lineup !== entered || !immersive) return;
+        arrived = crossed;
+        const tail = order.slice(-slots.length);
+        if (tail.some((id, i) => id !== standings[i])) standings = tail;
+        if (target >= 0 && order.indexOf(target) < arrived) follow = '';
+        phase = done ? 'result' : 'running';
+        if (phase === 'result') void tick().then(() => stageHeading?.focus({ preventScroll: true }));
+    }
+
     function assign() {
         if (!available || lineup !== entered || phase !== 'result') return;
         open = false;
@@ -149,15 +167,41 @@
     {redraw ? '다시 추첨' : '핀볼 추첨'}
 </Button>
 
-<Dialog bind:open title="팀장 핀볼 추첨" wide={phase !== 'select'} onclose={stop}>
+<Dialog
+    bind:open
+    title="팀장 핀볼 추첨"
+    wide={phase !== 'select' && mode === '2D'}
+    expanded={immersive}
+    onclose={stop}
+>
     {#if open && phase === 'select'}
-        <fieldset>
-            <legend class="mb-3">
+        <div class="mb-3 flex items-end justify-between gap-2">
+            <div>
                 <span class="block text-xs font-semibold tabular-nums text-nexus">1 / 2</span>
-                <span bind:this={stageHeading} tabindex="-1" class="mt-1 block text-lg font-bold"
-                    >추첨에서 제외할 참가자</span
+                <span
+                    id="pinball-exclude"
+                    bind:this={stageHeading}
+                    tabindex="-1"
+                    class="mt-1 block text-lg font-bold">추첨에서 제외할 참가자</span
                 >
-            </legend>
+            </div>
+            <div class="shrink-0">
+                <SelectField
+                    label="경기장"
+                    bind:value={mode}
+                    options={[
+                        { value: '3D', label: '3D 핀볼' },
+                        { value: '2D', label: '기존 2D 핀볼' }
+                    ]}
+                />
+            </div>
+        </div>
+        {#if failed}
+            <p role="alert" class="mb-2 text-ui text-error">
+                3D 추첨을 완료하지 못했어요. 다시 시작하거나 기존 2D 핀볼을 선택해 주세요.
+            </p>
+        {/if}
+        <fieldset aria-labelledby="pinball-exclude">
             <div
                 class="exclusions grid grid-cols-2 gap-px overflow-hidden rounded-form border border-line bg-line"
             >
@@ -176,28 +220,52 @@
                 {/each}
             </div>
         </fieldset>
-    {:else if open && phase !== 'select' && race}
-        <div class="arena" class:result={phase === 'result'}>
-            <section class="course" aria-label="경기장">
-                <div class="race-bar">
-                    <span class="inline-flex items-center gap-2 font-semibold">
-                        <span class="text-xs font-semibold tabular-nums text-nexus">2 / 2</span>
-                        <span class="signal" class:live={phase === 'running'}></span>
-                        <span
-                            >{phase === 'ready'
-                                ? '출발선'
-                                : phase === 'result'
-                                  ? '결승선'
-                                  : '레이스 중'}</span
-                        >
-                    </span>
-                    {#if phase === 'ready' && !fast}
-                        <span class="start-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+    {:else if open && phase !== 'select'}
+        <div
+            class="arena"
+            class:immersive
+            class:compact={mode === '3D' && phase === 'result'}
+            class:result={phase === 'result'}
+        >
+            {#if immersive || race}
+                <section class="course" aria-label="경기장">
+                    <div class="race-bar">
+                        <span class="inline-flex items-center gap-2 font-semibold">
+                            <span class="text-xs font-semibold tabular-nums text-nexus">2 / 2</span>
+                            <span class="signal" class:live={phase === 'running'}></span>
+                            <span
+                                >{phase === 'loading'
+                                    ? '출발 준비'
+                                    : phase === 'ready'
+                                      ? '출발선'
+                                      : phase === 'result'
+                                        ? '결승선'
+                                        : '레이스 중'}</span
+                            >
+                        </span>
+                        {#if phase === 'ready' && !fast}
+                            <span class="start-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                        {/if}
+                        <span class="text-muted">참가자 {players.length}명</span>
+                    </div>
+                    {#if immersive}
+                        <CaptainPinball3D
+                            names={players.map((p) => p.displayName)}
+                            slots={slots.length}
+                            follow={target}
+                            {fast}
+                            onready={() => (phase = 'ready')}
+                            onrace={update3D}
+                            onerror={() => {
+                                prepare();
+                                failed = true;
+                            }}
+                        />
+                    {:else if race && phase !== 'loading'}
+                        <CaptainPinballTrack bind:this={track} {race} {phase} {players} />
                     {/if}
-                    <span class="text-muted">참가자 {players.length}명</span>
-                </div>
-                <CaptainPinballTrack bind:this={track} {race} {phase} {players} />
-            </section>
+                </section>
+            {/if}
             <section aria-labelledby="pinball-order" class="timing">
                 <header class="timing-head" aria-live="polite" aria-atomic="true">
                     <h3 id="pinball-order" bind:this={stageHeading} tabindex="-1">
@@ -223,7 +291,9 @@
                                     {#if !finished}
                                         <span
                                             class="ball-ref"
-                                            style:--ball={`var(--color-${colors[index % colors.length]})`}
+                                            style:--ball={mode === '3D'
+                                                ? marbleColor(index)
+                                                : `var(--color-${colors[index % colors.length]})`}
                                         >
                                             구슬 #{String(index + 1).padStart(2, '0')}
                                         </span>
@@ -240,7 +310,9 @@
                     <div class="camera">
                         <SelectField label="중계 카메라" bind:value={follow} options={cameraOptions} />
                         <p class="mt-2 text-ui text-muted">
-                            색 고리는 부스트 표시예요. 구슬마다 한 번씩 가속해요.
+                            {mode === '3D'
+                                ? '한 판에 한 번, 무작위 구슬 하나가 점화나 사이드 스텝을 써요.'
+                                : '색 고리는 부스트 표시예요. 구슬마다 한 번씩 가속해요.'}
                         </p>
                     </div>
                 {/if}
@@ -291,6 +363,13 @@
         grid-template-columns: minmax(0, 1.8fr) minmax(15rem, 1fr);
         align-items: stretch;
         gap: clamp(1rem, 2vw, 1.5rem);
+    }
+    .arena.immersive {
+        grid-template-columns: minmax(0, 1fr) clamp(14rem, 19vw, 19rem);
+        gap: 1rem;
+    }
+    .arena.compact {
+        grid-template-columns: minmax(0, 1fr);
     }
     .course {
         position: relative;
@@ -376,7 +455,7 @@
         color: var(--color-muted);
     }
     .arena:not(.result) li:last-child .place {
-        font-size: 2.25rem;
+        font-size: var(--text-4xl);
         color: var(--color-nexus);
     }
     .runner {
@@ -450,13 +529,57 @@
             gap: 0.125rem 0.5rem;
         }
         .arena:not(.result) li:last-child .place {
-            font-size: 1.5rem;
+            font-size: var(--text-2xl);
         }
         .camera {
             padding-top: 0.75rem;
         }
         .result .course {
             display: none;
+        }
+    }
+    @media (max-width: 48rem) {
+        .arena.immersive {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0.5rem;
+        }
+        .immersive .places {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: 0.5rem;
+        }
+        .arena.immersive .places li,
+        .arena.immersive .places li:last-child {
+            grid-template-columns: 1.6rem minmax(0, 1fr);
+            gap: 0.25rem;
+            min-height: 2.6rem;
+            padding: 0.25rem 0;
+        }
+        .arena.immersive .places li:last-child .place {
+            font-size: var(--text-lg);
+        }
+        .arena.immersive .runner {
+            display: grid;
+            gap: 0;
+        }
+        .arena.immersive .places li .runner strong {
+            font-size: var(--text-ui);
+        }
+        .immersive .runner strong,
+        .immersive .team {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .immersive .team {
+            grid-column: 2;
+            text-align: left;
+        }
+        .arena.immersive .camera {
+            padding-top: 0.5rem;
+        }
+        .immersive .camera p {
+            margin-top: 0.25rem;
         }
     }
     @media (prefers-reduced-motion: reduce) {

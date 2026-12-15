@@ -5,6 +5,7 @@
         open?: boolean;
         title: string;
         wide?: boolean;
+        expanded?: boolean;
         // 바깥 클릭·Escape로 닫히지 않게 해야 하는 확인 창은 false로 둔다.
         dismissible?: boolean;
         onclose?: () => void;
@@ -17,6 +18,7 @@
         open = $bindable(false),
         title,
         wide = false,
+        expanded = false,
         dismissible = true,
         onclose,
         oncancel,
@@ -59,12 +61,14 @@
     onclose={closed}
     onclick={backdrop}
     class={[
-        'm-auto max-h-[85dvh] overflow-hidden rounded-box border border-line-strong bg-surface p-0 text-ink backdrop:bg-black/60',
-        wide ? 'w-[min(62rem,calc(100%-1rem))]' : 'w-[min(36rem,calc(100%-2rem))]'
+        'm-auto overflow-hidden rounded-box border border-line-strong bg-surface p-0 text-ink backdrop:bg-black/60',
+        expanded
+            ? 'max-h-[90dvh] w-[94vw]'
+            : ['max-h-[85dvh]', wide ? 'w-[min(62rem,calc(100%-1rem))]' : 'w-[min(36rem,calc(100%-2rem))]']
     ]}
     aria-labelledby={`${id}-title`}
 >
-    <div class="flex max-h-[85dvh] flex-col">
+    <div class="flex max-h-[inherit] flex-col">
         <header class="flex items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-2.5">
             <h2 id={`${id}-title`} class="min-w-0 text-base font-bold">{title}</h2>
             {#if dismissible}
