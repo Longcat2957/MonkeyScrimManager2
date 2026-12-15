@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool } from 'pg';
 import type { PoolClient } from 'pg';
 import type { DatabaseLimits } from './config.ts';
@@ -76,17 +77,28 @@ export function boundedDatabasePool(connectionString: string, limits: DatabaseLi
                     : first && typeof first === 'object' && 'text' in first && typeof first.text === 'string'
                       ? first.text
                       : undefined;
-            const finish = (ok: boolean) => noteDatabaseQuery(performance.now() - started, ok, text);
+            let finished = false;
+            const finish = (ok: boolean) => {
+                if (finished) return;
+                finished = true;
+                noteDatabaseQuery(performance.now() - started, ok, text);
+            };
             const last = args[args.length - 1];
-            // 콜백형은 pg가 Promise를 반환하지 않으므로 콜백 완료 시점에 기록한다.
+            // 소켓을 처음 연 요청 대신 이번 쿼리를 보낸 요청에 콜백을 귀속한다.
             if (typeof last === 'function') {
-                args[args.length - 1] = (...result: unknown[]) => {
+                args[args.length - 1] = AsyncLocalStorage.bind((...result: unknown[]) => {
                     finish(!result[0]);
                     (last as (...callbackArgs: unknown[]) => void)(...result);
-                };
-                return Reflect.apply(query, client, args);
+                });
             }
-            const result: unknown = Reflect.apply(query, client, args);
+            let result: unknown;
+            try {
+                result = Reflect.apply(query, client, args);
+            } catch (cause) {
+                finish(false);
+                throw cause;
+            }
+            if (typeof last === 'function') return result;
             if (result && typeof (result as PromiseLike<unknown>).then === 'function')
                 return Promise.resolve(result).then(
                     (value) => {
@@ -136,12 +148,14 @@ export function boundedDatabasePool(connectionString: string, limits: DatabaseLi
             );
         };
         if (callback)
-            return connect((error, client, done) => {
-                noteDatabaseWait(performance.now() - started);
-                if (error && !client) return callback(failure(error), client, done);
-                if (client) startLease(client, note);
-                callback(error, client, done);
-            });
+            return connect(
+                AsyncLocalStorage.bind<ConnectCallback>((error, client, done) => {
+                    noteDatabaseWait(performance.now() - started);
+                    if (error && !client) return callback(failure(error), client, done);
+                    if (client) startLease(client, note);
+                    callback(error, client, done);
+                })
+            );
         return connect().then(
             (client) => {
                 noteDatabaseWait(performance.now() - started);

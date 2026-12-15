@@ -90,7 +90,7 @@ type Observation = {
     code: OperationCode | null;
     sessionMs: number;
     accessMs: number;
-    db: Duration & { waitMs: number; slow: number };
+    db: Duration & { waitMs: number; slow: number; seen: Set<string> };
     upstream: Record<string, Duration>;
     write: (line: string) => void;
 };
@@ -180,8 +180,12 @@ export function notePhase(name: 'sessionMs' | 'accessMs', durationMs: number) {
 }
 
 export function noteDatabaseQuery(durationMs: number, ok: boolean, sql?: string) {
-    recordDatabaseQuery(durationMs, ok);
     const current = observations.getStore();
+    // 관측 실패로 pg의 완료 콜백이나 연결 반환이 중단되면 안 된다.
+    let queryId: string | undefined;
+    try {
+        queryId = recordDatabaseQuery(durationMs, ok, sql, current?.route, current?.db.seen);
+    } catch {}
     if (!current) return;
     addDuration(current.db, durationMs);
     if (durationMs < SLOW_DATABASE_MS) return;
@@ -193,6 +197,7 @@ export function noteDatabaseQuery(durationMs: number, ok: boolean, sql?: string)
                 requestId: current.requestId,
                 route: current.route,
                 durationMs: round(durationMs),
+                queryId,
                 fingerprint: sql ? createHash('sha256').update(sql).digest('hex').slice(0, 12) : null
             })
         );
@@ -246,7 +251,7 @@ export function observeRequest(
         code: null,
         sessionMs: 0,
         accessMs: 0,
-        db: { count: 0, totalMs: 0, maxMs: 0, waitMs: 0, slow: 0 },
+        db: { count: 0, totalMs: 0, maxMs: 0, waitMs: 0, slow: 0, seen: new Set() },
         upstream: {},
         write
     };

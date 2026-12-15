@@ -2,7 +2,15 @@
     "annotations": { "list": [] },
     "editable": false,
     "graphTooltip": 1,
-    "links": [],
+    "links": [
+        {
+            "type": "dashboards",
+            "tags": ["database"],
+            "asDropdown": false,
+            "keepTime": true,
+            "includeVars": false
+        }
+    ],
     "panels": [
         {
             "datasource": { "type": "prometheus", "uid": "prometheus" },

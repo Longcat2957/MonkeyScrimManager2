@@ -71,6 +71,29 @@ test('실제 HTTP 요청 ID·업무 오류·부분 실패 로그는 비밀·원�
         await f.pool.query('alter table accounts_temporarily_unavailable rename to guild_riot_accounts');
     }
     assert.equal((await f.request('/me', { headers: { cookie: session.cookie } })).status, 200);
+    const metrics = await f.request('/metrics');
+    assert.equal(metrics.status, 200);
+    const exposition = await metrics.text();
+    assert.match(
+        exposition,
+        /msm2_db_statement_duration_seconds_count\{operation="select",query_id="[0-9a-f]{12}",relation="sessions"\} [1-9]/
+    );
+    assert.match(
+        exposition,
+        /msm2_db_statement_calls_total\{query_id="[0-9a-f]{12}",route="\/\(site\)\/docs"\} [1-9]/
+    );
+    assert.match(
+        exposition,
+        /msm2_db_statement_errors_total\{query_id="[0-9a-f]{12}",route="\/\(app\)\/me"\} [1-9]/
+    );
+    for (const secret of [
+        privateText,
+        session.cookie.split('=')[1]!,
+        HTTP_IDS.member,
+        requestId!,
+        'select "'
+    ])
+        assert.equal(exposition.includes(secret), false);
     for (const secret of [
         privateText,
         session.cookie,

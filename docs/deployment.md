@@ -251,7 +251,7 @@ ROFL은 큐·파일을 limiter에 저장하지 않고 입장 불가 시 바로 4
 
 요청마다 서버가 UUID를 만들고 `X-Request-ID`로 반환한다. JSON 로그에는 `event`, `requestId`, manifest의 `route` 템플릿, `kind`, 허용된 `method`, `status`, 허용된 오류 `code`, 오류 시 확인한 작업 `action`·사유 `reason`, 전체 `durationMs`, `phases.sessionMs`·`accessMs`, `db.count`·`totalMs`·`maxMs`·`waitMs`·`slow`, `upstream.<target>.count`·`totalMs`·`maxMs`만 기록한다. `kind`는 `page`, `data`, `action`, `api`, `internal`, `unmatched` 중 하나다. 요청 본문·쿠키·토큰·Riot ID·원본 파일·실행자 ID·실제 경로/URL query·원시 SQL/예외 객체는 기록하지 않는다. 부분 실패도 코드만 기록하고 SvelteKit의 기본 원시 오류 출력은 대체한다. 풀의 대기 요청은 connect 호출 당시 문맥에 연결해 다른 요청에 오류를 잘못 귀속하지 않는다.
 
-200ms 이상 SQL은 `event=db_slow`로 별도 기록하며 SQL 원문과 매개변수 대신 SHA-256 앞 12자리 `fingerprint`만 남긴다. 같은 fingerprint의 반복은 같은 쿼리 형태를 뜻한다. HTTP 요청과 위 시간 값은 같은 요청 문맥에서 계산해 Prometheus 메트릭으로도 누적한다.
+200ms 이상 SQL은 `event=db_slow`로 별도 기록한다. SQL 원문과 매개변수는 저장하지 않는다. 기존 템플릿 해시 `fingerprint`와 정규화한 `queryId`로 [쿼리별 비용과 호출 경로](monitoring.md#db-개선-후보-고르기)를 대조한다. 빠른 SQL도 Prometheus 집계에 포함한다.
 
 `durationMs`는 서버가 응답 객체를 만들 때까지의 시간이며 브라우저의 전체 전송 시간이나 CWV가 아니다. `phases`와 `db`·`upstream` 시간은 전체 안의 구성 요소이며 서로 합산해 전체와 정확히 일치한다고 가정하지 않는다. 실제 트래픽에서 DB 잠금·쿼리 시간, 업로드 동시성·메모리, Discord 재시도 대기를 점검해 한도를 조정한다. 운영 로그의 접근 권한·회전·보존과 알림은 배포 환경에서 확인한다. 격리 기능 검사는 서버 부하 검증을 대신하지 않는다.
 

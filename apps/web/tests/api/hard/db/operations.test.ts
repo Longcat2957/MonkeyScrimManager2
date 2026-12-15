@@ -3,6 +3,8 @@ import test from 'node:test';
 import { eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { boundedDatabasePool } from '../../../../src/lib/server/db/pool.ts';
+import { queryProfile } from '../../../../src/lib/server/db/query-profile.ts';
+import { renderMetrics } from '../../../../src/lib/server/operations/metrics.ts';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
 import { actionFailure } from '../../../../src/lib/server/actions.ts';
 import { observeRequest } from '../../../../src/lib/server/operations/context.ts';
@@ -227,4 +229,70 @@ test('요청 관측은 실제 SQL 시간을 db 집계에 남기고 SQL 원문을
     assert.ok(value.db.totalMs >= 1);
     assert.ok(value.db.maxMs >= 1);
     assert.ok(!logs.join('').includes('pg_sleep'));
+});
+
+test('연결을 차례로 빌린 요청의 Promise·콜백·트랜잭션 쿼리는 각 경로에 한 번씩 기록한다', async (t) => {
+    const fixture = await createTestDatabase(t);
+    const pool = boundedDatabasePool(
+        fixture.connectionString,
+        { lockMs: 50, statementMs: 500, leaseMs: 1500 },
+        1
+    );
+    t.after(() => pool.end());
+    const db = drizzle({ client: pool, schema });
+    const logs: string[] = [];
+    const observe = (route: string, run: () => Promise<void>) =>
+        observeRequest(
+            { requestId: 'private-' + route, routeId: route, method: 'GET' },
+            async () => {
+                await run();
+                return new Response('');
+            },
+            (line) => logs.push(line)
+        );
+    const secret = 'private-query-parameter';
+    const text = 'select id from users where id = $1';
+    const id = queryProfile(text).query_id;
+    const failing = 'select $1::int / 0 as private_failure';
+    const failedId = queryProfile(failing).query_id;
+    await Promise.all([
+        observe('/first', async () => {
+            await pool.query(text, [secret]);
+        }),
+        observe('/second', async () => {
+            await new Promise<void>((resolve, reject) =>
+                pool.query({ text, values: [secret] }, (error) => {
+                    if (error) reject(error);
+                    else resolve();
+                })
+            );
+            await pool.query(text, [secret]);
+            await assert.rejects(pool.query(failing, [1]), { code: '22012' });
+        })
+    ]);
+    await observe('/third', async () => {
+        await db.transaction(async (tx) => {
+            await tx.execute(sql`select id from users where id = ${secret}`);
+        });
+    });
+    const byRoute = Object.fromEntries(
+        logs.map((line) => {
+            const value = JSON.parse(line);
+            return [value.route, value.db.count];
+        })
+    );
+    assert.deepEqual(byRoute, { '/first': 1, '/second': 3, '/third': 3 });
+    const out = renderMetrics();
+    for (const [route, count] of [
+        ['/first', 1],
+        ['/second', 2],
+        ['/third', 1]
+    ]) {
+        assert.ok(
+            out.includes(`msm2_db_statement_calls_total{query_id="${id}",route="${route}"} ${count}\n`)
+        );
+    }
+    assert.ok(out.includes(`msm2_db_statement_repeats_total{query_id="${id}",route="/second"} 1\n`));
+    assert.ok(out.includes(`msm2_db_statement_errors_total{query_id="${failedId}",route="/second"} 1\n`));
+    assert.doesNotMatch(out + logs.join(''), /private-query-parameter|private_failure|select id from/);
 });

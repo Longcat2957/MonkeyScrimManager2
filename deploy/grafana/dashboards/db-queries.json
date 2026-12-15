@@ -1,0 +1,217 @@
+{
+    "annotations": { "list": [] },
+    "editable": false,
+    "links": [],
+    "schemaVersion": 39,
+    "title": "Monkeybot DB 쿼리",
+    "uid": "msm2-db",
+    "version": 1,
+    "timezone": "browser",
+    "time": { "from": "now-6h", "to": "now" },
+    "tags": ["monkeybot", "database"],
+    "templating": {
+        "list": [
+            {
+                "name": "query_id",
+                "label": "쿼리 ID",
+                "type": "query",
+                "datasource": { "type": "prometheus", "uid": "prometheus" },
+                "query": "label_values(msm2_db_statement_duration_seconds_count, query_id)",
+                "refresh": 2,
+                "includeAll": true,
+                "allValue": ".*",
+                "current": { "text": "All", "value": "$__all" }
+            }
+        ]
+    },
+    "panels": [
+        {
+            "id": 1,
+            "type": "table",
+            "title": "쿼리별 비용",
+            "description": "선택한 기간의 추정치입니다. 풀 연결 대기는 제외됩니다. 테이블은 SQL에서 처음 식별한 스키마 테이블로 조인 전체를 나타내지 않습니다.",
+            "datasource": { "type": "prometheus", "uid": "prometheus" },
+            "gridPos": { "x": 0, "y": 0, "w": 24, "h": 11 },
+            "options": { "showHeader": true, "sortBy": [{ "displayName": "누적 시간", "desc": true }] },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": { "align": "left", "filterable": true, "minWidth": 108 },
+                    "decimals": 2,
+                    "unit": "locale"
+                },
+                "overrides": [
+                    {
+                        "matcher": { "id": "byName", "options": "누적 시간" },
+                        "properties": [{ "id": "unit", "value": "s" }]
+                    },
+                    {
+                        "matcher": { "id": "byRegexp", "options": "/^(호출 수|실패|요청 내 반복)$/" },
+                        "properties": [{ "id": "decimals", "value": 0 }]
+                    },
+                    {
+                        "matcher": { "id": "byRegexp", "options": "/^(평균|p95)$/" },
+                        "properties": [{ "id": "unit", "value": "ms" }]
+                    },
+                    {
+                        "matcher": { "id": "byName", "options": "쿼리 ID" },
+                        "properties": [{ "id": "custom.width", "value": 134 }]
+                    }
+                ]
+            },
+            "targets": [
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "A",
+                    "expr": "sum by (query_id, operation, relation) (increase(msm2_db_statement_duration_seconds_sum{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "B",
+                    "expr": "sum by (query_id, operation, relation) (increase(msm2_db_statement_duration_seconds_count{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "C",
+                    "expr": "1000 * sum by (query_id, operation, relation) (increase(msm2_db_statement_duration_seconds_sum{query_id=~\"$query_id\"}[$__range])) / sum by (query_id, operation, relation) (increase(msm2_db_statement_duration_seconds_count{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "D",
+                    "expr": "1000 * histogram_quantile(0.95, sum by (le, query_id, operation, relation) (increase(msm2_db_statement_duration_seconds_bucket{query_id=~\"$query_id\"}[$__range])))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                }
+            ],
+            "transformations": [
+                { "id": "merge", "options": {} },
+                {
+                    "id": "organize",
+                    "options": {
+                        "excludeByName": { "Time": true },
+                        "indexByName": {
+                            "query_id": 0,
+                            "Value #A": 1,
+                            "operation": 2,
+                            "relation": 3,
+                            "Value #B": 4,
+                            "Value #C": 5,
+                            "Value #D": 6
+                        },
+                        "renameByName": {
+                            "query_id": "쿼리 ID",
+                            "operation": "명령",
+                            "relation": "테이블",
+                            "Value #A": "누적 시간",
+                            "Value #B": "호출 수",
+                            "Value #C": "평균",
+                            "Value #D": "p95"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "id": 2,
+            "type": "table",
+            "title": "경로별 호출과 반복",
+            "description": "반복은 한 요청에서 같은 형태가 두 번째부터 실행된 횟수입니다. 바인딩 값은 비교하지 않습니다. background는 요청 밖에서 실행한 작업입니다.",
+            "datasource": { "type": "prometheus", "uid": "prometheus" },
+            "gridPos": { "x": 0, "y": 11, "w": 24, "h": 11 },
+            "options": { "showHeader": true, "sortBy": [{ "displayName": "누적 시간", "desc": true }] },
+            "fieldConfig": {
+                "defaults": {
+                    "custom": { "align": "left", "filterable": true, "minWidth": 108 },
+                    "decimals": 2,
+                    "unit": "locale"
+                },
+                "overrides": [
+                    {
+                        "matcher": { "id": "byName", "options": "누적 시간" },
+                        "properties": [{ "id": "unit", "value": "s" }]
+                    },
+                    {
+                        "matcher": { "id": "byRegexp", "options": "/^(호출 수|실패|요청 내 반복)$/" },
+                        "properties": [{ "id": "decimals", "value": 0 }]
+                    },
+                    {
+                        "matcher": { "id": "byName", "options": "경로" },
+                        "properties": [{ "id": "custom.width", "value": 296 }]
+                    },
+                    {
+                        "matcher": { "id": "byName", "options": "쿼리 ID" },
+                        "properties": [{ "id": "custom.width", "value": 134 }]
+                    }
+                ]
+            },
+            "targets": [
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "A",
+                    "expr": "sum by (query_id, route) (increase(msm2_db_statement_time_seconds_total{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "B",
+                    "expr": "sum by (query_id, route) (increase(msm2_db_statement_calls_total{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "C",
+                    "expr": "sum by (query_id, route) (increase(msm2_db_statement_repeats_total{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                },
+                {
+                    "datasource": { "type": "prometheus", "uid": "prometheus" },
+                    "refId": "D",
+                    "expr": "sum by (query_id, route) (increase(msm2_db_statement_errors_total{query_id=~\"$query_id\"}[$__range]))",
+                    "format": "table",
+                    "instant": true,
+                    "range": false
+                }
+            ],
+            "transformations": [
+                { "id": "merge", "options": {} },
+                {
+                    "id": "organize",
+                    "options": {
+                        "excludeByName": { "Time": true },
+                        "indexByName": {
+                            "query_id": 0,
+                            "Value #A": 1,
+                            "route": 2,
+                            "Value #B": 3,
+                            "Value #C": 4,
+                            "Value #D": 5
+                        },
+                        "renameByName": {
+                            "query_id": "쿼리 ID",
+                            "route": "경로",
+                            "Value #A": "누적 시간",
+                            "Value #B": "호출 수",
+                            "Value #C": "요청 내 반복",
+                            "Value #D": "실패"
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}
