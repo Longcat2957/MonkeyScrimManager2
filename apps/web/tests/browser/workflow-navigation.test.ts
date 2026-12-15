@@ -371,7 +371,8 @@ test('4팀 대진은 준결승 두 경기를 시작해도 전체 대진에 남�
         await f.action(path, 'confirm', { expectedRevision: String(row!.revision) }, manager.cookie),
         204
     );
-    await f.page.goto(f.url + path.replace(/\/bracket$/, ''));
+    // 초기 HTML의 링크를 라우터가 연결한 뒤 키보드로 대진에 진입한다.
+    await f.page.goto(f.url + path.replace(/\/bracket$/, ''), { waitUntil: 'networkidle' });
     await f.page.getByRole('link', { name: '진영 선택·내전 시작', exact: true }).press('Enter');
     await f.page.waitForURL(f.url + path);
     assert.equal(await f.page.getByRole('group', { name: /^결승 1세트 (블루|레드)$/ }).count(), 0);
@@ -379,7 +380,7 @@ test('4팀 대진은 준결승 두 경기를 시작해도 전체 대진에 남�
     const semiBlue = f.page.getByRole('group', { name: '준결승 A 1세트 블루', exact: true });
     const semiRed = f.page.getByRole('group', { name: '준결승 A 1세트 레드', exact: true });
     await semiBlue.getByRole('button', { name: /^1팀/ }).press('Enter');
-    await semiRed.getByRole('button').press('Enter');
+    await semiRed.getByRole('button', { name: /진영 교환/ }).press('Enter');
     await semiBlue.getByRole('button', { name: /^2팀/ }).waitFor();
     await start.press('Enter');
     const dialog = f.page.getByRole('dialog', { name: '내전 시작', exact: true });
