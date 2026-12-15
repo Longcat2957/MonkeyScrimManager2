@@ -6,6 +6,7 @@
     import { createLadder, laneX, rungY, type Ladder } from '#lib/features/minigames/ladder.ts';
     import { preventComposingSubmit } from '#lib/ui/form.ts';
 
+    const id = $props.id();
     const sizes = [2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: `${n}명` }));
     const fields = $state([Array<string>(6).fill(''), Array<string>(6).fill('')]);
     const colors = ['nexus', 'warning', 'info', 'success', 'error', 'ink-2'];
@@ -15,6 +16,8 @@
     let ladder = $state.raw<Ladder | null>(null);
     let selected = $state(-1);
     let arrived = $state(false);
+    let checked = $state<boolean[]>([]);
+    let expanded = $state(false);
     let replay = $state(0);
     let notice = $state('');
     let timer: number | undefined;
@@ -31,6 +34,8 @@
         clearTimeout(timer);
         selected = -1;
         arrived = false;
+        checked = [];
+        expanded = false;
         notice = '';
         ladder = ladder ? null : createLadder(columns);
         await tick();
@@ -41,8 +46,13 @@
         clearTimeout(timer);
         selected = i;
         replay++;
-        arrived = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!arrived) timer = window.setTimeout(() => (arrived = true), duration);
+        arrived = false;
+        function finish() {
+            arrived = true;
+            checked[i] = true;
+        }
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+        else timer = window.setTimeout(finish, duration);
     }
 
     function advanceField(event: KeyboardEvent) {
@@ -85,29 +95,36 @@
 
 <div
     bind:this={root}
-    class="ladder-game grid min-w-0 gap-4"
+    class="ladder-game grid min-w-0 gap-2"
+    class:expanded
+    class:dense={columns >= 5}
     style={`--columns:${columns}; --duration:${duration}ms`}
 >
     <form {@attach preventComposingSubmit} onsubmit={changeStage} onpaste={pasteFields}>
         <header class="game-head">
-            <div class="min-w-0">
-                <h3 class="font-semibold text-ink">사다리타기</h3>
-                <p role="status" class="mt-1 text-sm text-ink-2">
-                    {#if trace && arrived}<strong>{label(0, selected)}</strong>의 결과:
-                        <strong class="arrival-text">{label(1, trace.output)}</strong>
-                    {:else if trace}{label(0, selected)}의 경로를 따라가는 중…
-                    {:else if ladder}출발할 이름을 선택하세요.
-                    {:else}위에는 이름, 아래에는 결과를 적으세요.{/if}
-                </p>
-            </div>
+            <p role={notice ? 'alert' : 'status'} aria-atomic="true" class="min-w-0 text-sm text-ink-2">
+                {#if trace && arrived}<strong>{label(0, selected)}</strong>의 결과:
+                    <strong class="arrival-text">{label(1, trace.output)}</strong>
+                {:else if trace}{label(0, selected)}의 경로를 따라가는 중…
+                {:else if ladder}출발할 이름을 선택하세요.
+                {:else if notice}<span class="text-error">{notice}</span>
+                {:else}여러 줄을 붙여넣으면 한 칸씩 채워져요.{/if}
+            </p>
             {#if ladder}
                 <Button size="sm" onclick={() => changeStage()}>다시 편집</Button>
             {:else}
-                <SelectField label="참가 인원" options={sizes} bind:value={size} />
+                <div class="size-picker">
+                    <SelectField label="참가 인원" options={sizes} bind:value={size} />
+                </div>
             {/if}
         </header>
 
-        <div class="playing-field" style={`--signal:var(--color-${colors[selected] ?? 'nexus'})`}>
+        <span id={`${id}-checked`} hidden>결과 확인함</span>
+        <div
+            class="playing-field"
+            class:started={!!ladder}
+            style={`--signal:var(--color-${colors[selected] ?? 'nexus'})`}
+        >
             {#snippet field(side: number, i: number)}
                 <div class="socket">
                     <TextField
@@ -117,10 +134,11 @@
                         placeholder={fallback(side, i)}
                         autocomplete="off"
                         onkeydown={advanceField}
+                        oninput={() => (notice = '')}
                     />
                 </div>
             {/snippet}
-            <div class="text-xs font-semibold text-muted">출발</div>
+            {#if !ladder}<div class="text-xs font-semibold text-ink-2">참가자</div>{/if}
             <div class="endpoints departure">
                 {#each Array(columns) as _, i (i)}
                     <div class="terminal" class:active-port={selected === i}>
@@ -128,13 +146,29 @@
                             <button
                                 class="nameplate text-sm font-semibold"
                                 type="button"
+                                title={label(0, i)}
                                 aria-pressed={selected === i}
-                                onclick={() => follow(i)}>{label(0, i)}</button
+                                aria-describedby={checked[i] ? `${id}-checked` : undefined}
+                                onclick={() => follow(i)}
+                                ><span class="port-text line-clamp-2">{label(0, i)}</span></button
                             >
                         {:else}
                             {@render field(0, i)}
                         {/if}
-                        <span class="pin" aria-hidden="true"></span>
+                        <span class="pin" class:checked={checked[i]} aria-hidden="true">
+                            {#if checked[i]}
+                                <svg
+                                    viewBox="0 0 12 12"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                >
+                                    <path d="m2 6 2.5 2.5L10 3" />
+                                </svg>
+                            {/if}
+                        </span>
                     </div>
                 {/each}
             </div>
@@ -179,14 +213,16 @@
                     <div class="terminal" class:active-port={arrived && trace?.output === i}>
                         <span class="pin" aria-hidden="true"></span>
                         {#if ladder}
-                            <span class="outcome text-sm font-semibold">{label(1, i)}</span>
+                            <span class="outcome text-sm font-semibold" title={label(1, i)}>
+                                <span class="port-text line-clamp-2">{label(1, i)}</span>
+                            </span>
                         {:else}
                             {@render field(1, i)}
                         {/if}
                     </div>
                 {/each}
             </div>
-            <div class="zone-title text-xs font-semibold text-muted">도착</div>
+            {#if !ladder}<div class="zone-title text-xs font-semibold text-ink-2">결과</div>{/if}
             {#if !ladder}
                 <div class="launch">
                     <Button type="submit" variant="primary">
@@ -198,18 +234,31 @@
                 </div>
             {/if}
         </div>
-        {#if notice}
-            <p role="alert" class="mt-3 text-sm text-error">{notice}</p>
-        {/if}
     </form>
-    {#if !ladder}
-        <p class="text-xs text-muted">명단은 한 칸에 줄바꿈으로 붙여넣을 수 있어요.</p>
-    {:else}
-        <details class="results text-sm">
-            <summary class="font-semibold">전체 결과 보기</summary>
+    {#if ladder}
+        <details
+            bind:open={expanded}
+            class="results text-sm"
+            ontoggle={(event) => {
+                if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: 'nearest' });
+            }}
+        >
+            <summary class="font-semibold">
+                {expanded ? '전체 결과 접기' : '전체 결과 보기'}
+                <svg
+                    class="size-4"
+                    viewBox="0 0 16 16"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                >
+                    <path d="m3 6 5 5 5-5" />
+                </svg>
+            </summary>
             <dl>
                 {#each ladder.traces as path, i (i)}
-                    <div class="result-line">
+                    <div class="result-line" class:current={arrived && selected === i}>
                         <dt><span aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>{label(0, i)}</dt>
                         <dd>{label(1, path.output)}</dd>
                     </div>
@@ -226,11 +275,31 @@
     }
     .game-head {
         display: flex;
-        min-height: 3.75rem;
+        min-height: 2.75rem;
         justify-content: space-between;
         align-items: center;
         gap: 1rem;
-        margin-block: 0.5rem 1.25rem;
+        margin-bottom: 0.75rem;
+    }
+    .size-picker {
+        flex: none;
+    }
+    .size-picker > :global(div) {
+        flex-direction: row;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .size-picker :global(label) {
+        white-space: nowrap;
+    }
+    .size-picker :global(select) {
+        width: auto;
+    }
+    @container (max-width: 23rem) {
+        .size-picker > :global(div) {
+            flex-direction: column;
+            gap: 0.125rem;
+        }
     }
     .arrival-text {
         color: var(--color-nexus);
@@ -239,8 +308,15 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         padding: 0.75rem clamp(0.375rem, 2cqi, 1rem);
-        border-block: 1px solid var(--color-line-strong);
+        border-radius: var(--radius-form);
+        row-gap: 0.375rem;
         background-color: var(--color-surface-2);
+    }
+    .playing-field.started {
+        row-gap: 0;
+    }
+    .started .track-bed {
+        margin-block: 0.375rem;
     }
     .departure {
         grid-area: 2 / 1;
@@ -250,7 +326,6 @@
     }
     .destination + .zone-title {
         grid-area: 5 / 1;
-        text-align: right;
     }
     .terminal {
         min-width: 0;
@@ -287,29 +362,46 @@
     .socket :global(input) {
         width: 100%;
         background: var(--color-surface);
-        border: 0;
-        border-bottom: 1px dashed var(--color-line-strong);
-        border-radius: 0;
+        border-color: var(--color-line-strong);
     }
     .socket :global(input:focus-visible) {
-        border-bottom-color: var(--color-nexus);
+        outline-offset: -2px;
     }
     .nameplate {
         cursor: pointer;
         border-radius: var(--radius-form);
         color: var(--color-ink);
+        background: var(--color-surface);
+        border: 1px solid var(--color-line-strong);
+    }
+    .port-text {
+        word-break: break-all;
+        line-height: 1.125rem;
+    }
+    @container (max-width: 26rem) {
+        .dense .port-text,
+        .dense .socket :global(input:not(:focus)) {
+            font-size: var(--text-xs);
+        }
+        .dense .socket :global(input),
+        .dense .nameplate,
+        .dense .outcome {
+            padding-inline: 0;
+        }
     }
     .nameplate:hover {
         background: var(--color-surface-hover);
     }
     .active-port .nameplate,
     .active-port .outcome {
-        background: var(--color-surface);
-        color: var(--signal);
+        border-radius: var(--radius-form);
+        border-color: var(--signal);
+        background: var(--color-selected);
+        color: var(--color-ink);
     }
     .outcome {
         display: grid;
-        place-items: center;
+        align-items: center;
         color: var(--color-ink-2);
     }
     .pin {
@@ -323,16 +415,24 @@
         z-index: 1;
     }
     .departure .pin {
-        margin-top: 0.375rem;
-        margin-bottom: -0.375rem;
+        margin-top: 0.625rem;
+        margin-bottom: -0.75rem;
+        width: 1rem;
+        height: 1rem;
     }
     .destination .pin {
-        margin-top: -0.375rem;
-        margin-bottom: 0.375rem;
-        border-radius: 1px;
+        margin-top: -0.75rem;
+        margin-bottom: 0.625rem;
+        border-radius: 0;
         transform: rotate(45deg);
     }
+    .checked {
+        color: var(--color-nexus-ink);
+        background: var(--color-nexus);
+        border-color: var(--color-nexus);
+    }
     .active-port .pin {
+        color: var(--color-surface);
         background: var(--signal);
         border-color: var(--signal);
     }
@@ -356,17 +456,30 @@
         border-block-end: 1px solid var(--color-line);
     }
     .results summary {
-        padding-block: 0.625rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 2.75rem;
+        padding-inline: 0.25rem;
         cursor: pointer;
     }
+    .results[open] svg {
+        transform: rotate(180deg);
+    }
     .results dl {
-        margin-bottom: 0.75rem;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 1rem;
+    }
+    .result-line.current {
+        background: var(--color-selected);
+        color: var(--color-nexus);
     }
     .result-line {
         display: flex;
         justify-content: space-between;
         gap: 1rem;
-        padding-block: 0.375rem;
+        padding: 0.375rem 0.25rem;
         border-top: 1px solid var(--color-line);
     }
     .result-line dt span {
@@ -377,6 +490,18 @@
     .result-line dd {
         font-weight: 700;
         text-align: right;
+    }
+    @container (max-width: 20rem) {
+        .results dl {
+            column-gap: 0.5rem;
+            font-size: var(--text-xs);
+        }
+        .result-line {
+            gap: 0.5rem;
+        }
+        .result-line dt span {
+            margin-right: 0.375rem;
+        }
     }
     .endpoints {
         display: grid;
@@ -389,7 +514,32 @@
     .board {
         display: block;
         width: 100%;
-        height: clamp(10rem, 30vh, 15rem);
+        height: clamp(8.5rem, 24dvh, 13rem);
+    }
+    .expanded .board {
+        height: clamp(6.25rem, 14dvh, 9rem);
+    }
+    @media (max-height: 40rem) {
+        .ladder-game {
+            gap: 0.25rem;
+        }
+        .board {
+            height: 6rem;
+        }
+        .started .board {
+            height: 5.25rem;
+        }
+        .game-head {
+            margin-bottom: 0.5rem;
+        }
+        .size-picker :global(label) {
+            position: absolute;
+            clip-path: inset(50%);
+        }
+        .playing-field {
+            padding-block: 0.375rem;
+            row-gap: 0.125rem;
+        }
     }
     .board path {
         fill: none;
@@ -405,6 +555,7 @@
     }
     .highlight {
         stroke-width: 4;
+        filter: drop-shadow(0 1px 3px color-mix(in oklab, var(--signal) 45%, transparent));
         stroke-linejoin: round;
         stroke-linecap: round;
         stroke-dasharray: 100;
