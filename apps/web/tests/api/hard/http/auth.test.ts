@@ -4,7 +4,7 @@ import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import { hashSessionToken } from '../../../../src/lib/server/auth/session-core.ts';
 import { sessions, users } from '../../../../src/lib/server/db/schema.ts';
-import { createHttpFixture, HTTP_COOKIE, HTTP_IDS } from '../../support/http.ts';
+import { assertAction, createHttpFixture, HTTP_COOKIE, HTTP_IDS } from '../../support/http.ts';
 
 const LAST_GUILD = '__Host-monkeybot_last_guild';
 
@@ -196,4 +196,27 @@ test('HTTP: 로그아웃은 동일 출처 POST만 허용하고 세션을 영구 
     );
     assert.equal((await f.db.select().from(sessions)).length, 0);
     assert.equal((await f.request('/me', { headers: { cookie: session.cookie } })).status, 401);
+});
+
+test('HTTP: 내부 이동은 사전 조회로 쿠키를 쓰지 않고 실제로 연 유효 서버만 기억한다', async (t) => {
+    const f = await createHttpFixture(t);
+    const { cookie } = await f.session(HTTP_IDS.member);
+    const path = '/g/' + HTTP_IDS.otherGuild;
+    const remembered = (response: Response) =>
+        response.headers.getSetCookie().find((entry) => entry.startsWith(LAST_GUILD + '='));
+    const data = await f.request(path + '/__data.json', { headers: { cookie } });
+    assert.equal(data.status, 200);
+    await data.text();
+    assert.equal(remembered(data), undefined);
+    const missing = await f.action('/g/970000000000000099', 'remember', {}, cookie);
+    assertAction(missing, 404);
+    assert.equal(remembered(missing.response), undefined);
+    const anonymous = await f.action(path, 'remember', {});
+    assertAction(anonymous, 401);
+    assert.equal(remembered(anonymous.response), undefined);
+    const switched = await f.action(path, 'remember', {}, cookie);
+    assertAction(switched, 200);
+    assert.ok(remembered(switched.response)?.startsWith(LAST_GUILD + '=' + HTTP_IDS.otherGuild + ';'));
+    assert.match(remembered(switched.response)!, /HttpOnly/i);
+    assert.match(remembered(switched.response)!, /Secure/i);
 });

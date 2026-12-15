@@ -1,6 +1,6 @@
 <script lang="ts">
     import { navigating } from '$app/state';
-    import type { Snippet } from 'svelte';
+    import { onMount, type Snippet } from 'svelte';
     import { reflectLight } from '#lib/ui/ambient.ts';
     import AmbientBackdrop from './AmbientBackdrop.svelte';
     import AppFooter from './AppFooter.svelte';
@@ -9,11 +9,19 @@
     // 서버·계정 문맥이 있는 화면의 셸. 1024px 이상은 왼쪽 레일, 그 미만은 상단 바와 메뉴 시트다.
     let { children }: { children: Snippet } = $props();
     let accountHeight = $state(0);
+    // 서버 교체로 메뉴가 닫힌 뒤 포인터 밑에 드러난 링크는 사용자가 직접 움직일 때까지 읽지 않는다.
+    let hover = $state(!navigating.from?.params?.guildId);
+    onMount(() => {
+        if (hover) return;
+        const enableHover = () => (hover = true);
+        window.addEventListener('pointermove', enableHover, { once: true });
+        return () => window.removeEventListener('pointermove', enableHover);
+    });
 </script>
 
-<!-- 전환 캡처 중 이전 화면에 남아 있는 링크의 호버 타이머가 동일한 데이터를 다시 읽지 않게 한다. -->
+<!-- 탐색 중 이전 화면의 호버 타이머가 동일한 데이터를 다시 읽지 않게 한다. -->
 <div
-    data-sveltekit-preload-data={navigating.to ? 'tap' : 'hover'}
+    data-sveltekit-preload-data={navigating.to || !hover ? 'tap' : 'hover'}
     class="min-h-dvh lg:grid lg:grid-cols-[auto_minmax(0,1fr)]"
     {@attach reflectLight}
 >

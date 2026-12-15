@@ -29,6 +29,7 @@
         "perf:baseline": "node apps/web/tests/performance/run.mjs baseline",
         "perf:test": "node apps/web/tests/performance/run.mjs candidate",
         "perf:compare": "node --experimental-strip-types apps/web/tests/performance/report.ts compare",
+        "perf:paint": "node apps/web/tests/performance/run.mjs paint",
         "perf:report": "node --experimental-strip-types apps/web/tests/performance/report.ts report",
         "perf:regression": "node apps/web/tests/performance/run.mjs regression",
         "test:browser": "pnpm --filter @msm2/web test:browser",

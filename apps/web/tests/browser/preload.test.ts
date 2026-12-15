@@ -61,17 +61,12 @@ test('서버 선택 목록을 기다리는 동안 경기 기록을 표시하고 
     assert.deepEqual(errors, []);
 });
 
-test('호버 직후 클릭할 때 전환 캡처 중 같은 데이터를 다시 요청하지 않는다', async (t) => {
+test('호버 직후 클릭할 때 같은 데이터를 다시 요청하거나 본문을 캡처하지 않는다', async (t) => {
     const { page, url, errors } = await createBrowserFixture(t, { width: 1440 });
-    // 프레임이 늦은 기기에서도 호버 타이머와 전환 캡처가 겹치도록 제어한다.
     await page.addInitScript(() => {
-        const start = document.startViewTransition.bind(document);
-        document.startViewTransition = (update) =>
-            start(async () => {
-                await new Promise((resolve) => setTimeout(resolve, 80));
-                if (typeof update === 'function') await update();
-                else await update?.update?.();
-            });
+        document.startViewTransition = () => {
+            throw new Error('메뉴 이동에서 화면을 캡처했습니다.');
+        };
     });
     await page.goto(url + home, { waitUntil: 'networkidle' });
     const target = page.locator(rail + ' a[href="' + home + '/matches"]');
@@ -163,10 +158,7 @@ test('실패한 사전 요청과 중간에 취소한 탐색 뒤 마지막 선택
         await matches.press('Enter');
         await request;
         // 서버 응답이 멈춘 동안에도 다시 화면을 그리고 다른 링크로 이동할 수 있다.
-        await page.waitForFunction(() => {
-            const content = document.querySelector<HTMLElement>('main .route-content');
-            return content && !content.style.viewTransitionName;
-        });
+        await page.locator('#next-scrim').waitFor();
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
         await list.press('Enter');
         await page.waitForURL(url + home + '/scrims');
@@ -208,5 +200,68 @@ test('100회 왕복 탐색 후 DOM과 힙이 계속 증가하지 않는다', { t
         last = snapshots.at(-1)!;
     assert.ok(last.nodes <= first.nodes * 1.2 + 100);
     assert.ok(last.heap <= first.heap * 1.2 + 1024 * 1024);
+    assert.deepEqual(errors, []);
+});
+
+test('첫 표시 프레임에 경기 세트·자동 갱신·시즌 칭호를 조작하면 선택이 반영된다', async (t) => {
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const f = await createHttpMatchResultFixture(t);
+    assertAction(await f.record(), 200);
+    assertAction(await f.record(2, f.file(1_900_125)), 200);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await sessionContext(context, f, f.manager.cookie);
+    const page = await context.newPage();
+    const errors = appErrors(page);
+    page.setDefaultTimeout(10_000);
+    await page.goto(f.url + home + '/matches', { waitUntil: 'networkidle' });
+
+    async function interact(link: string, control: string, feedback: string) {
+        // Playwright의 안정화 대기 없이 목적지 첫 표시 프레임에서 직접 이벤트를 보낸다.
+        const elapsed = await page.evaluate(
+            async ({ link, control, feedback }) => {
+                const start = performance.now();
+                const destination = document.querySelector<HTMLAnchorElement>(link)!;
+                const previous = document.querySelector('main h1')!;
+                destination.click();
+                let input = 0;
+                while (performance.now() - start < 5000) {
+                    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+                    if (previous.isConnected || location.pathname !== destination.pathname) continue;
+                    const el = document.querySelector<HTMLButtonElement>(control);
+                    if (
+                        !input &&
+                        el &&
+                        el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                    ) {
+                        const box = el.getBoundingClientRect();
+                        if (
+                            !el.contains(
+                                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+                            )
+                        )
+                            continue;
+                        input = performance.now() - start;
+                        el.click();
+                    } else if (input && document.querySelector(feedback)) {
+                        return { input, feedback: performance.now() - start };
+                    }
+                }
+                throw new Error('첫 입력 결과를 확인할 수 없습니다. ' + feedback);
+            },
+            { link, control, feedback }
+        );
+        t.diagnostic(control + ' ' + JSON.stringify(elapsed));
+    }
+    const firstSet = '[aria-label="세트 선택"] button:first-child';
+    await interact('main a[href="' + f.path + '"]', firstSet, firstSet + '[aria-pressed="true"]');
+    await page.waitForURL((url) => url.searchParams.has('game'));
+    const refresh = '[aria-label="통계 갱신"] button:first-child';
+    await interact(rail + ' a[href$="/stats"]', refresh, refresh + '[aria-pressed="false"]');
+    await interact(
+        rail + ' a[href="' + home + '"]',
+        'main button[aria-label="다음 칭호"]',
+        '[aria-label="칭호 바로 선택"] button:nth-child(2)[aria-current="true"]'
+    );
     assert.deepEqual(errors, []);
 });

@@ -1,3 +1,4 @@
+import { directory } from './directory.ts';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -64,7 +65,7 @@ test('서버 목록이 비어 있을 때 Discord 지연과 본문 전송을 분�
         samples
     };
     console.log(summary);
-    const file = new URL('../../../../artifacts/performance/' + mode + '-guild-list.json', import.meta.url);
+    const file = new URL(mode + '-guild-list.json', directory);
     await writeFile(file, JSON.stringify(summary, null, 2) + '\n', {
         flag: mode === 'baseline' ? 'wx' : 'w'
     });

@@ -32,6 +32,16 @@ const server = http.createServer((request, response) => {
         response.writeHead(503).end();
         return;
     }
+    // 성능 검사는 HTTP 캐시를 유지하기 위해 Playwright 요청 가로채기를 쓰지 않는다.
+    // 로컬 브라우저의 동일 출처 폼만 테스트 TLS 프록시의 공개 주소로 전달한다.
+    if (
+        request.method === 'POST' &&
+        request.headers['sec-fetch-site'] === 'same-origin' &&
+        request.headers['x-forwarded-proto'] === 'https' &&
+        request.headers.origin === 'http://127.0.0.1:' + request.socket.localPort
+    ) {
+        request.headers.origin = 'https://127.0.0.1:' + request.socket.localPort;
+    }
     handler(request, response, () => {
         response.writeHead(404).end();
     });

@@ -1,13 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluate, percentile, scenarios, type Run, type Scenario } from './performance/model.ts';
+import {
+    evaluate,
+    percentile,
+    preloadState,
+    scenarios,
+    type Transfer,
+    type Run,
+    type Scenario
+} from './performance/model.ts';
 
 function run(): Run {
     return {
         revision: 'test',
         date: 'test',
         environment: {
-            version: 3,
+            version: 4,
+            motion: 'normal',
             browser: 'Chromium',
             node: '24',
             platform: 'test',
@@ -16,12 +25,13 @@ function run(): Run {
             profiles: ['hover']
         },
         initial: [
-            { profile: 'hover', ms: 100, bytes: 100 },
-            { profile: 'hover', ms: 200, bytes: 100 }
+            { profile: 'hover', ms: 100, bytes: 100, cold: true, firstByte: 60 },
+            { profile: 'hover', ms: 200, bytes: 100, cold: false, firstByte: 65 }
         ],
         samples: (Object.keys(scenarios) as Scenario[]).map((id) => ({
             id,
             profile: 'hover',
+            phases: { dom: 95, content: 125, captures: [] },
             visible: 125,
             ready: 150,
             settled: 400,
@@ -82,4 +92,45 @@ test('양쪽에서 같은 조건이 잘못 수집돼도 정상 결과로 취급�
     assert.throws(() => evaluate(invalid, invalid), /첫 방문/);
     invalid.samples[0]!.profile = 'keyboard';
     assert.throws(() => evaluate(invalid, invalid), /경로/);
+});
+
+test('사전 로딩 진단은 목적지의 첫 본문과 전체 전송을 구분하고 다른 요청을 제외한다', () => {
+    const data: Transfer = {
+        name: '/g/:id/__data.json',
+        data: true,
+        destination: true,
+        status: 200,
+        start: -100,
+        firstChunk: 40,
+        ms: 80,
+        bytes: 150,
+        end: 'complete'
+    };
+    assert.equal(preloadState([data]), 'complete');
+    assert.equal(preloadState([{ ...data, ms: 120 }]), 'partial');
+    assert.equal(preloadState([{ ...data, end: 'cancelled' }]), 'partial');
+    assert.equal(
+        preloadState([
+            { ...data, destination: false },
+            { ...data, firstChunk: 120 }
+        ]),
+        'none'
+    );
+    assert.equal(
+        preloadState([
+            { ...data, firstChunk: undefined },
+            { ...data, status: 500 }
+        ]),
+        'none'
+    );
+    assert.equal(preloadState([{ ...data, end: 'failed' }]), 'none');
+});
+
+test('최초 방문과 반복 방문을 따로 진단해도 전체 FCP와 전환 조건 검사를 유지한다', () => {
+    const before = run();
+    const after = run();
+    const { b } = evaluate(before, after);
+    assert.deepEqual([b.cold, b.warm, b.first], [100, 200, 200]);
+    after.environment.motion = 'off';
+    assert.throws(() => evaluate(before, after), /환경/);
 });

@@ -14,10 +14,43 @@ export const scenarios = {
 };
 export type Scenario = keyof typeof scenarios;
 export type Profile = 'click' | 'hover' | 'mobile' | 'keyboard' | 'slow' | 'cold';
-export type Transfer = { name: string; start: number; ms: number; bytes: number; data: boolean };
+export type Motion = 'normal' | 'arrival' | 'off';
+export type Transfer = {
+    name: string;
+    start: number;
+    ms: number;
+    bytes: number;
+    data: boolean;
+    status?: number;
+    firstChunk?: number;
+    end?: 'complete' | 'cancelled' | 'failed';
+    destination?: boolean;
+};
+
+export function preloadState(requests: Transfer[]) {
+    const hit = requests.find(
+        (r) =>
+            r.destination &&
+            r.status === 200 &&
+            r.firstChunk !== undefined &&
+            r.start + r.firstChunk <= 0 &&
+            r.end !== 'failed'
+    );
+    if (!hit) return 'none';
+    if (hit.end === 'complete' && hit.start + hit.ms <= 0) return 'complete';
+    return 'partial';
+}
+
+export type Phases = {
+    dom: number;
+    content: number;
+    captures: { start: number; callback?: number }[];
+};
+
 export type Sample = {
     id: Scenario;
     profile: Profile;
+    phases: Phases;
     visible: number;
     ready: number;
     settled: number;
@@ -40,9 +73,10 @@ export type Run = {
         rounds: number;
         profiles: Profile[];
         version: number;
+        motion: Motion;
     };
     samples: Sample[];
-    initial: { profile: Profile; ms: number; bytes: number }[];
+    initial: { profile: Profile; ms: number; bytes: number; cold: boolean; firstByte: number }[];
     sweep: { requests: number; bytes: number };
 };
 export function percentile(values: number[], p: number) {
@@ -73,7 +107,23 @@ export function compare(base: Run, candidate: Run) {
                         p
                     )
                 );
+            const phases = rows.map((s) => s.phases);
             return {
+                ...(base.environment.version >= 4
+                    ? {
+                          dom: percentile(
+                              phases.map((p) => p.dom),
+                              0.95
+                          ),
+                          content: percentile(
+                              phases.map((p) => p.content),
+                              0.95
+                          ),
+                          recaptures: phases.filter((p) => p.captures.length > 1).length,
+                          complete: rows.filter((s) => preloadState(s.requests) === 'complete').length,
+                          partial: rows.filter((s) => preloadState(s.requests) === 'partial').length
+                      }
+                    : {}),
                 visible: quantiles('visible'),
                 ready: quantiles('ready'),
                 settled: quantiles('settled'),
@@ -100,6 +150,10 @@ export function evaluate(base: Run, candidate: Run) {
         )
             throw new Error('첫 방문 측정 수가 일치하지 않습니다.');
         const hits = run.samples.filter((s) => s.preload && s.profile === 'hover');
+        const firstPaint = (cold: boolean) => {
+            const values = run.initial.filter((s) => s.cold === cold).map((s) => s.ms);
+            return values.length ? percentile(values, 0.95) : null;
+        };
         return {
             visible: percentile(
                 run.samples.map((s) => s.visible),
@@ -113,6 +167,8 @@ export function evaluate(base: Run, candidate: Run) {
                 run.samples.map((s) => s.settled),
                 0.95
             ),
+            cold: firstPaint(true),
+            warm: firstPaint(false),
             first: percentile(
                 run.initial.map((s) => s.ms),
                 0.95

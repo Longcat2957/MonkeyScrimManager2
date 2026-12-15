@@ -105,7 +105,9 @@
                     </span>
                 {:else if item.current}
                     <div class={[base, 'bg-selected text-ink']} aria-current="page">
-                        <span aria-hidden="true" class="phase-line absolute inset-x-0 bottom-0 h-0.5 bg-nexus"
+                        <span
+                            aria-hidden="true"
+                            class="phase-line absolute inset-x-0 bottom-0 h-0.5 origin-left bg-nexus"
                         ></span>
                         {@render stepLabel(item, index + 1, activeReason)}
                         {#if action}{@render action()}{/if}

@@ -1,5 +1,8 @@
 import { dev } from '$app/env';
-import { error } from '@sveltejs/kit';
+import { error, fail } from '@sveltejs/kit';
+import { LAST_GUILD_COOKIE, lastGuildCookieOptions } from '#lib/server/auth/cookies.ts';
+import { requireGuildView } from '#lib/server/guild/access.ts';
+import { observeActions } from '#lib/server/operations/context.ts';
 import type { GuildRanking, NextScrim } from '#lib/features/guild/types.ts';
 import { groupSeasonTitles } from '#lib/features/players/achievements.ts';
 import { mapSection } from '#lib/features/section.ts';
@@ -17,7 +20,7 @@ import { getRankingPage, latestDataDragonVersion, POSITION_KEYS } from '#lib/ser
 import { getRecordSeasons, mockRecordSeasons } from '#lib/server/records/seasons.ts';
 import type { RecordSeasonSelection } from '#lib/features/seasons.ts';
 import { routeError } from '#lib/server/http.ts';
-import type { PageServerLoad } from './$types';
+import type { Actions, PageServerLoad } from './$types';
 
 const RECENT_MATCH_LIMIT = 5;
 
@@ -101,3 +104,19 @@ export const load: PageServerLoad = async ({ parent, params, url, depends, local
         achievements: toSection(achievements, 'guild-home/season-titles')
     };
 };
+
+// 서버 전환이 확정된 뒤에만 브라우저에서 읽을 수 없는 최근 방문 쿠키를 갱신한다.
+const pageActions: Actions = {
+    remember: async ({ params, locals, cookies }) => {
+        if (!locals.actor) return fail(401);
+        try {
+            const guild = await requireGuildView(locals.actor, params.guildId);
+            if (cookies.get(LAST_GUILD_COOKIE) !== guild.id)
+                cookies.set(LAST_GUILD_COOKIE, guild.id, lastGuildCookieOptions);
+            return { ok: true };
+        } catch (cause) {
+            routeError(cause);
+        }
+    }
+};
+export const actions: Actions = observeActions(pageActions);

@@ -1,3 +1,4 @@
+import { directory as output } from './directory.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,11 +11,13 @@ const mode = process.argv[2];
 const options = process.argv.slice(3).filter((a) => a !== '--');
 const baseline = mode === 'baseline';
 const regression = mode === 'regression';
+const paint = mode === 'paint';
 const menuOnly = options.includes('--guild-list');
 const suites = [
     'api/hard/http/auth',
     'api/hard/http/guild-view-refresh',
     'browser/preload',
+    'browser/guild-switch',
     'browser/navigation-motion',
     'browser/ranking',
     'browser/privacy',
@@ -27,14 +30,16 @@ const suites = [
     'browser/scrim-lifecycle'
 ];
 const ref = options.find((a) => a.startsWith('--ref='))?.slice(6);
-if (!baseline && ref) throw new Error('기준 빌드에만 --ref를 지정할 수 있습니다.');
+if (paint && options.some((a) => !a.startsWith('--ref=')))
+    throw new Error('첫 방문 비교는 --ref만 받습니다.');
+if (!paint && !baseline && ref) throw new Error('기준 빌드에만 --ref를 지정할 수 있습니다.');
 const revision = git(
     'rev-parse',
     '--verify',
     '--end-of-options',
-    (ref ?? (baseline ? 'aa474a0' : 'HEAD')) + '^{commit}'
+    (baseline || paint ? (ref ?? 'aa474a0') : 'HEAD') + '^{commit}'
 );
-const directory = join(root, 'artifacts/performance');
+const directory = fileURLToPath(output);
 mkdirSync(directory, { recursive: true });
 const regressionFile = join(directory, 'regression.json');
 if (regression) rmSync(regressionFile, { force: true });
@@ -57,7 +62,7 @@ const env = {
 const scratch = mkdtempSync(join(directory, '.build-'));
 try {
     let source = web;
-    if (baseline) {
+    if (baseline || paint) {
         // 기준과 후보 모두 현재 테스트 코드로 측정하며 사용자 작업 트리를 전환하지 않는다.
         const archive = join(scratch, 'source.tar');
         git(
@@ -79,11 +84,20 @@ try {
             throw new Error('의존성 잠금 파일이 달라 기준과 비교할 수 없습니다.');
         symlinkSync(join(web, 'node_modules'), join(source, 'node_modules'), 'junction');
     }
-    execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'build'], {
-        cwd: source,
-        env,
-        stdio: 'inherit'
-    });
+    const buildApp = (cwd) => {
+        execFileSync(process.execPath, [join(web, 'node_modules/vite/bin/vite.js'), 'build'], {
+            cwd,
+            env,
+            stdio: 'inherit'
+        });
+        return pathToFileURL(join(cwd, 'build/handler.js')).href;
+    };
+    if (paint) {
+        env.PERF_BASE_BUILD = buildApp(source);
+        env.PERF_BASE_REVISION = revision;
+        source = web;
+    }
+    const handler = buildApp(source);
     const dirty =
         !baseline &&
         !!git(
@@ -96,7 +110,7 @@ try {
             'shared',
             'pnpm-lock.yaml'
         );
-    const build = revision + (dirty ? '+worktree' : '');
+    const build = (paint ? git('rev-parse', 'HEAD') : revision) + (dirty ? '+worktree' : '');
     const common = ['--experimental-strip-types', '--import', './tests/api/support/network-guard.mjs'];
     if (regression) {
         let pass = false;
@@ -124,7 +138,11 @@ try {
             process.execPath,
             [
                 ...common,
-                menuOnly ? 'tests/performance/guild-list.ts' : 'tests/performance/measure.ts',
+                paint
+                    ? 'tests/performance/first-paint.ts'
+                    : menuOnly
+                      ? 'tests/performance/guild-list.ts'
+                      : 'tests/performance/measure.ts',
                 ...options.filter((a) => !a.startsWith('--ref=') && a !== '--guild-list')
             ],
             {
@@ -132,7 +150,7 @@ try {
                 stdio: 'inherit',
                 env: {
                     ...env,
-                    PERF_BUILD: pathToFileURL(join(source, 'build/handler.js')).href,
+                    PERF_BUILD: handler,
                     PERF_MODE: mode,
                     PERF_REVISION: build
                 }

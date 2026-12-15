@@ -1,6 +1,6 @@
 <script lang="ts">
     import { browser } from '$app/env';
-    import { preloadCode } from '$app/navigation';
+    import { goto, preloadCode } from '$app/navigation';
     import { resolve } from '$app/paths';
     import { page } from '$app/state';
     import { onMount, tick } from 'svelte';
@@ -82,7 +82,15 @@
 
     function selectGuild(index: number) {
         const target = guilds[index];
-        if (target) location.assign(resolve('/g/[guildId]', { guildId: target.id }));
+        if (!target || target.id === guild?.id) return;
+        const path = resolve('/g/[guildId]', { guildId: target.id });
+        if (!guild) {
+            location.assign(path);
+            return;
+        }
+        // 서버를 선택한 시점의 세션과 권한으로 전체 경로를 갱신한다.
+        // 후속 탐색으로 취소된 이동을 문서 이동으로 되살리지 않는다.
+        void goto(path, { refreshAll: true }).catch(() => {});
     }
 
     function openMenu() {

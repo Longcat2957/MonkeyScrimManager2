@@ -343,43 +343,13 @@
     }
 }
 
-/* 셸은 촬영하지 않는다. 지난 작업판의 잔상만 새 작업판 위에서 짧게 걷힌다. */
+/* 경매 전환 중에는 셸을 캡처하지 않고 실제 화면의 입력을 유지한다. */
 :root {
     view-transition-name: none;
 }
 
-.phase-line {
-    view-transition-name: phase-line;
-}
-
 ::view-transition {
     pointer-events: none;
-}
-
-::view-transition-old(departing-board) {
-    animation: board-exit 130ms ease-out both;
-}
-
-::view-transition-old(departing-menu-page) {
-    animation: board-exit 180ms ease-in-out both;
-}
-
-::view-transition-group(phase-line) {
-    animation-duration: 200ms;
-    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes board-exit {
-    to {
-        opacity: 0;
-    }
-}
-
-/* 두 줄 단계 바에서는 밑줄이 다른 칸을 가로지르지 않는다. */
-@media (width < 48rem) {
-    ::view-transition-group(phase-line) {
-        animation-duration: 0s;
-    }
 }
 
 /* 바뀐 자리는 색만 가라앉는다. 움직임이 없으므로 동작 줄이기에서도 유지한다. */

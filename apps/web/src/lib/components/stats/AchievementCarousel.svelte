@@ -1,3 +1,12 @@
+<script module lang="ts">
+    // 빌드 해시가 붙은 주소만 매핑한다. 실제 이미지는 화면에 놓인 카드에서 요청한다.
+    const splashes = import.meta.glob<string>('../../assets/riot/title-art/*.webp', {
+        query: '?url',
+        import: 'default',
+        eager: true
+    });
+</script>
+
 <script lang="ts">
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
@@ -96,7 +105,12 @@
                         style:--offset={offset}
                         style:--depth={Math.abs(offset)}
                     >
-                        <img class="splash" src={`/riot/title-art/${art}.webp`} alt="" />
+                        <img
+                            class="splash"
+                            src={splashes[`../../assets/riot/title-art/${art}.webp`]}
+                            decoding="async"
+                            alt=""
+                        />
                         <div class="content">
                             <header class="caption">
                                 <h3 class="title text-lg font-bold @min-[35rem]:text-xl">{entry.title}</h3>

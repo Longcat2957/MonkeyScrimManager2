@@ -1,3 +1,4 @@
+import { directory } from './directory.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writeFile, rename } from 'node:fs/promises';
@@ -11,9 +12,12 @@ import { bytes, type Profile, type Run, type Scenario } from './model.ts';
 import { instrument } from './probe.ts';
 
 const mode = process.env.PERF_MODE;
-const directory = new URL('../../../../artifacts/performance/', import.meta.url);
+
 const allowed = ['click', 'hover', 'mobile', 'keyboard', 'slow', 'cold'] as const;
 const options = process.argv.slice(2);
+const motion = options.find((a) => a.startsWith('--motion='))?.slice(9) ?? 'normal';
+assert.ok(motion === 'normal' || motion === 'arrival' || motion === 'off');
+assert.ok(motion === 'normal' || process.env.PERF_GROUP, '전환 실험에는 별도 PERF_GROUP이 필요합니다.');
 const rounds = Number(options.find((a) => a.startsWith('--rounds='))?.slice(9) ?? 20);
 const selected = options.find((a) => a.startsWith('--profiles='))?.slice(11) ?? 'click,hover';
 const profiles = selected === 'all' ? [...allowed] : (selected.split(',') as Profile[]);
@@ -23,7 +27,7 @@ assert.ok(
         new Set(profiles).size === profiles.length
 );
 assert.ok(Number.isInteger(rounds) && rounds > 0 && rounds <= 200);
-assert.ok(options.every((a) => /^--(profiles|rounds)=/.test(a)));
+assert.ok(options.every((a) => /^--(profiles|rounds|motion)=/.test(a)));
 assert.ok(mode === 'baseline' || mode === 'candidate');
 
 test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', async (t) => {
@@ -35,7 +39,8 @@ test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', as
         date: new Date().toISOString(),
         revision: process.env.PERF_REVISION!,
         environment: {
-            version: 3,
+            version: 4,
+            motion,
             browser: browser.version(),
             node: process.version,
             platform: process.platform + '-' + process.arch,
@@ -84,17 +89,27 @@ test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', as
             const page = await context.newPage();
             page.setDefaultTimeout(12_000);
             const errors = appErrors(page);
-            const probe = await instrument(page, profile === 'slow');
+            const probe = await instrument(page, profile === 'slow', motion);
             const openMenu = async () => {
                 if (mobile) await page.getByRole('button', { name: '메뉴', exact: true }).tap();
             };
             async function move(id: Scenario, path: string, link?: Locator, direction?: number) {
                 const start = probe.timeline.length;
                 const upstream = f.upstreamCalls.length;
-                await page.evaluate((target) => {
-                    delete window.perfResult;
-                    window.perfTarget = target;
-                }, path);
+                // 문서 이동 또는 실제 전환 뒤의 최근 방문 저장까지 전송량에 포함한다.
+                const remember =
+                    id === 'P10'
+                        ? page.waitForResponse(
+                              (r) => r.url() === f.url + path || r.url() === f.url + path + '?/remember'
+                          )
+                        : null;
+                await page.evaluate(
+                    (target) => {
+                        delete window.perfResult;
+                        window.perfTarget = target;
+                    },
+                    { path, id }
+                );
                 if (direction) {
                     await page.evaluate((delta) => {
                         window.startMeasurement(window.perfTarget!);
@@ -117,9 +132,21 @@ test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', as
                 const times = await (await page.waitForFunction(() => window.perfResult)).jsonValue();
                 assert.ok(times);
                 await page.waitForLoadState('load');
-                const requests = probe.timeline
-                    .slice(start)
-                    .map((r) => ({ ...r, start: Math.round(r.start - times.start) }));
+                if (remember) {
+                    const saved = await remember;
+                    await saved.finished();
+                    assert.equal(saved.status(), 200);
+                    assert.equal(
+                        (await context.cookies()).find((e) => e.name === '__Host-monkeybot_last_guild')
+                            ?.value,
+                        HTTP_IDS.otherGuild
+                    );
+                }
+                const requests = probe.timeline.slice(start).map((r) => ({
+                    ...r,
+                    start: Math.round(r.start - times.start),
+                    ...(r.data && probe.paths.get(r) === path + '/__data.json' ? { destination: true } : {})
+                }));
                 const data = requests.filter((r) => r.data);
                 const { visible, ready, settled, longTasks } = times;
                 result.samples.push({
@@ -129,6 +156,7 @@ test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', as
                     ready,
                     settled,
                     longTasks,
+                    phases: times.phases,
                     ...(await probe.memory()),
                     requests,
                     discord: f.upstreamCalls
@@ -153,11 +181,20 @@ test('운영 빌드에서 BO3 진행·완료 시점별 화면 전환 측정', as
                     await page.goto(f.url + (completed ? home + '/matches' : home));
                     await page.locator('main h1').first().waitFor();
                     await page.waitForTimeout(180);
-                    const ms = await page.evaluate(
-                        () => performance.getEntriesByName('first-contentful-paint')[0]?.startTime
-                    );
+                    const { ms, firstByte } = await page.evaluate(() => ({
+                        ms: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
+                        firstByte: (
+                            performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming
+                        ).responseStart
+                    }));
                     assert.ok(ms > 0);
-                    result.initial.push({ profile, ms, bytes: bytes(probe.timeline.slice(offset)) });
+                    result.initial.push({
+                        profile,
+                        ms,
+                        firstByte,
+                        cold: !i || profile === 'cold',
+                        bytes: bytes(probe.timeline.slice(offset))
+                    });
                     if (!completed) {
                         await rail('P01', list);
                         await move('P02', scrim);

@@ -130,6 +130,14 @@ for (const width of [1440, 390]) {
                 (mode) => localStorage.setItem('theme-mode', mode),
                 width === 390 ? 'primary' : 'dark'
             );
+            await page.addInitScript(() => {
+                const animate = Element.prototype.animate;
+                Element.prototype.animate = function (frames, options) {
+                    if (this.matches('[data-scrim-board], .phase-line, .route-content'))
+                        this.setAttribute('data-test-motion', JSON.stringify(frames));
+                    return animate.call(this, frames, options);
+                };
+            });
             await page.goto(fixture.url + overview, { waitUntil: 'networkidle' });
             const phase = page.getByRole('navigation', { name: '내전 단계' });
             const heading = page.getByRole('heading', { name: scrim.title, exact: true });
@@ -161,8 +169,14 @@ for (const width of [1440, 390]) {
             await phase.locator('[aria-current="page"]').getByText('팀 편성', { exact: true }).waitFor();
             assert.equal(await phase.locator('[aria-current="page"] strong').innerText(), '팀 편성');
             assert.equal((await heading.boundingBox())?.y, before?.y);
+            const board = page.locator('[data-scrim-board]');
+            assert.match((await board.getAttribute('data-test-motion')) ?? '', /translateX\(12px\)/);
+            assert.equal(await page.locator('.phase-line[data-test-motion]').count(), width === 390 ? 0 : 1);
             await page.goBack();
             await page.waitForURL(fixture.url + overview);
+            await phase.locator('[aria-current="page"]').getByText('모집·참가자', { exact: true }).waitFor();
+            await page.locator('[data-scrim-board][data-test-motion]').waitFor();
+            assert.match((await board.getAttribute('data-test-motion')) ?? '', /translateX\(-12px\)/);
             await assertNoOverflow(page, '이전 단계');
 
             const navigate = async (label: string) => {
@@ -175,10 +189,14 @@ for (const width of [1440, 390]) {
             };
             await navigate('서버 홈');
             await page.waitForURL(fixture.url + home);
+            const content = page.locator('.route-content');
+            await page.locator('.route-content[data-test-motion]').waitFor();
+            await content.evaluate((el) => el.removeAttribute('data-test-motion'));
             await page.emulateMedia({ reducedMotion: 'reduce' });
             await navigate('내전');
             await page.waitForURL(fixture.url + home + '/scrims');
             assert.equal(await page.getByRole('dialog', { name: '메뉴' }).count(), 0);
+            assert.equal(await content.getAttribute('data-test-motion'), null);
             await page.goBack();
             await page.waitForURL(fixture.url + home);
             await page.getByRole('heading', { level: 1, name: 'HTTP 검증 서버' }).waitFor();
