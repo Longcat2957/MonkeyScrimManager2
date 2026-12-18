@@ -42,14 +42,15 @@ VPS에서는 웹·봇·Caddy를 같은 Docker Compose 프로젝트로 관리한�
 
 ## 명령 등록과 동작
 
-명령 등록은 실제 Discord 상태를 변경한다. 봇 기동 시 자동으로 등록하지 않는다.
-테스트 서버를 확인한 뒤 아래 명령을 명시적으로 실행한다.
+운영에서는 `main` CD가 서비스 상태를 확인한 뒤 Discord의 전역 슬래시 명령을 [봇의 명령 정의](../apps/bot/src/commands/definitions.ts)와 비교한다. 이름·설명·옵션·권한 등 설정이나 목록이 바뀌었을 때만 등록하며, 삭제한 슬래시 명령도 반영한다. 봇만 재시작할 때는 등록하지 않는다.
+
+테스트 서버는 `DISCORD_TEST_GUILD_ID`를 확인한 뒤 별도로 등록한다.
 
 ```sh
 pnpm bot:register
 ```
 
-운영 전역 명령 등록은 `pnpm bot:register --global`로 구분한다. 다른 앱의 ID와 토큰을 섞어 사용할 수 없게 검증한다.
+운영에서 수동으로 다시 동기화할 때는 VPS의 `/opt/monkeybot`에서 `docker compose exec -T bot node dist/commands/register.js --global`을 실행한다. 저장소에서 같은 작업을 하는 명령은 `pnpm bot:register --global`이다. 두 방식 모두 토큰과 애플리케이션 ID가 일치하는지 먼저 확인한다.
 
 | 명령 | 동작 |
 | --- | --- |

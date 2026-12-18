@@ -45,7 +45,7 @@ DB의 기존 loopback 포트 `127.0.0.1:10010`과 `deploy_data`·`monkeybot_tunn
 
 이미지와 `web.env`·`bot.env`·`migration.env`·`grafana.env`가 준비된 릴리스에서는 `.env`의 `COMPOSE_FILE`을 `compose.yml:compose.app.yml`로 전환한다. 명령은 같은 `docker compose`를 사용한다. 앱 구성은 `postgres` 정상 → `migrate` 성공 → 활성 웹 색상 정상 → `bot` 정상 → Prometheus·Grafana 순서다. Caddy는 이때 `maintenance.caddy` 대신 `application.caddy`를 읽고 웹과 Grafana를 연결한다. 웹은 `web-blue`·`web-green` 두 서비스로 교대 배포하며 [웹 blue-green 전환](#웹-blue-green-전환)을 따른다.
 
-Caddy의 HTTP `/healthz` 200은 프록시 생존 확인이다. 앱 구성의 웹 healthcheck는 실행 계정으로 업무 테이블 조회와 `/docs` 응답을 확인한다. 봇 상태 서버는 Compose에서 `BOT_STATUS_HOST=0.0.0.0`으로 바인딩하며 공개 포트 없이 웹이 내부 상태를 조회한다. 실제 봇은 CD가 기동하며 슬래시 명령 등록은 별도 운영 명령이다.
+Caddy의 HTTP `/healthz` 200은 프록시 생존 확인이다. 앱 구성의 웹 healthcheck는 실행 계정으로 업무 테이블 조회와 `/docs` 응답을 확인한다. 봇 상태 서버는 Compose에서 `BOT_STATUS_HOST=0.0.0.0`으로 바인딩하며 공개 포트 없이 웹이 내부 상태를 조회한다. CD가 봇 기동과 전역 슬래시 명령 동기화를 담당한다.
 
 Prometheus는 `web:3000/metrics`만 내부 네트워크에서 수집하며 공개 포트가 없다. `web:3000`은 Caddy의 비공개 내부 사이트이며 활성 웹 색상으로 전달한다. Grafana는 `https://monkeybot.lol/grafana/`에서 로그인 후 대시보드를 보여 준다. Caddy는 `/metrics`와 `/internal`을 404로 막고 `/grafana`만 Grafana로 프록시한다. `grafana.env`의 관리자 비밀번호는 최초 기동 전에 32자 이상 난수로 채운다. 이 값은 최초 기동에만 적용된다.
 
@@ -154,6 +154,7 @@ Discord 앱은 멤버 동기화에 필요한 **Server Members Intent**를 활성
 4. Caddy를 갱신하기 전에 `web-switch.sh --sync`로 저장된 활성 색상과 자산을 복구한다. 구 배포에 롤백 키가 없으면 대기 색상에 기록된 별도 이미지 digest를 이어받고, 새 자산 디렉터리가 없으면 기록된 웹 이미지에서 파일을 꺼낸다. 이어서 Caddy·Prometheus 설정을 검사하고 Caddy를 갱신한다. 설정이 같으면 Caddy reload는 아무것도 바꾸지 않는다.
 5. PostgreSQL 준비 후 이전 migration 컨테이너가 같은 이미지로 정상 종료했는지 확인한다. 이미지가 달라졌거나 성공 기록이 없으면 migration을 먼저 실행한다. 이어서 웹을 blue-green으로 전환하고 봇·모니터링을 서비스별로 `--no-deps`로 조정하며, 각각 healthy를 기다린다. 웹과 Compose는 이미지·실행 설정이 같은 정상 컨테이너를 재생성하지 않는다. 서비스 설정이나 env 파일을 직접 바꾼 경우에는 해당 서비스가 교체될 수 있다.
 6. 인증서 검증을 켠 VPS 직접 HTTPS와 공개 `/docs`의 HTTP 200을 확인한다. 리다이렉트 응답이나 인증서 검증 생략은 배포 성공으로 처리하지 않는다.
+7. 상태 검사 후 배포된 봇에서 [Discord 전역 명령](bot.md#명령-등록과-동작)을 조회하고 정의가 다를 때만 일괄 등록한다. `bot.env`에 `DISCORD_APPLICATION_ID`가 필요하다. 관리 대상이 아닌 메뉴 명령이 있으면 덮어쓰지 않고 중단한다. 조회·등록 실패나 응답 불일치는 CD 실패로 표시하며 이미 기동한 서비스는 유지한다. 원인을 해결하고 CD를 재실행하면 현재 명령을 다시 비교한다.
 
 VPS에서는 빌드·패키지 설치를 하지 않는다. 서비스 비밀 파일과 PostgreSQL 볼륨을 유지하며, 임시 전송 파일과 GHCR 인증 정보는 작업 종료 시 제거한다. [Compose up](https://docs.docker.com/reference/cli/docker/compose/up/), [GHCR 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-in-a-github-actions-workflow)
 

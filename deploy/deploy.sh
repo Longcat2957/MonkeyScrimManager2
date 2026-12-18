@@ -114,5 +114,7 @@ if [[ "$http_status" != 200 ]]; then
     printf 'Grafana 상태 응답: HTTP %s (200 필요)\n' "$http_status" >&2
     exit 1
 fi
+# 서비스 상태를 확인한 뒤 배포된 봇의 정의와 다른 경우에만 전역 명령을 갱신한다.
+docker compose exec -T bot node dist/commands/register.js --global
 printf '배포 완료: web=%s bot=%s migrate=%s\n' "$web_image" "$bot_image" "$migrate_image"
 docker compose ps
