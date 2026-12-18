@@ -10,10 +10,8 @@ import {
 } from '#lib/mocks/matches.ts';
 import { findMockGuild } from '#lib/mocks/session.ts';
 import { findMockScrim } from '#lib/mocks/scrims.ts';
-import { getScrim } from '#lib/server/scrims/queries.ts';
 import { getDb } from '#lib/server/db/index.ts';
 import { getMatch } from '#lib/server/matches/queries.ts';
-import { getMatchOperationContext } from '#lib/server/matches/operation-context.ts';
 import { previewMatchRofl } from '#lib/server/matches/results.ts';
 import {
     confirmMatchLineup,
@@ -37,7 +35,12 @@ import { RoflError } from '#lib/server/rofl/format.ts';
 import { readRoflForm } from '#lib/server/rofl/processing.ts';
 import { uploadAdmission, uploadLimits } from '#lib/server/rofl/processing-runtime.ts';
 import { noteFinalError, OperationLimitError } from '#lib/server/operations/errors.ts';
-import { noteRequestAction, noteResponseFailure, observeActions } from '#lib/server/operations/context.ts';
+import {
+    measureActionPhase,
+    noteRequestAction,
+    noteResponseFailure,
+    observeActions
+} from '#lib/server/operations/context.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 // 실제 경기 파일은 수십 MB 안쪽이다. 이보다 크면 읽기 전에 거절한다.
@@ -73,15 +76,7 @@ export const load: PageServerLoad = async ({ params, url, locals }) => {
             resolvers
         );
         if (!result) error(404, '경기를 찾을 수 없습니다.');
-        const scrim = await getScrim(getDb(), locals.actor, params.guildId, result.match.scrim.id);
-        if (!scrim) error(404, '내전을 찾을 수 없습니다.');
-        const operation = await getMatchOperationContext(
-            getDb(),
-            locals.actor,
-            params.guildId,
-            params.matchId
-        );
-        return { ...result, scrim, operation, can: { upload: operation.can.upload } };
+        return result;
     } catch (cause) {
         routeError(cause);
     }
@@ -183,7 +178,7 @@ async function processRofl({ request, params, locals, setHeaders }: ActionEvent,
         const demo = dev && Boolean(findMockGuild(params.guildId));
         const user = demo ? null : requireUser(locals.actor);
         release = uploadAdmission.claim(user?.userId ?? `demo:${params.guildId}`);
-        const data = await readRoflForm(request, uploadLimits.bodyMs);
+        const data = await measureActionPhase('roflBodyMs', () => readRoflForm(request, uploadLimits.bodyMs));
         const file = data.get('file');
         if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.rofl')) {
             noteResponseFailure({ status: 400, code: 'INVALID_INPUT' });

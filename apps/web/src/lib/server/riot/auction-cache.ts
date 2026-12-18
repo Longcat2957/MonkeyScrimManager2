@@ -185,7 +185,21 @@ function requestedAccounts(tx: Transaction, locked?: LockedRequesters) {
 const dbNow = sql`clock_timestamp()`;
 const leaseEnd = sql`clock_timestamp() + interval '90 seconds'`;
 
+const rankDue = sql<boolean>`${riotAuctionJobs.rankDueAt} <= ${dbNow}`;
+const matchDue = sql<boolean>`${riotAuctionJobs.matchDueAt} <= ${dbNow}`;
+const jobDue = and(
+    lte(riotAuctionJobs.availableAt, dbNow),
+    or(rankDue, matchDue, and(isNull(riotAuctionJobs.rankDueAt), isNull(riotAuctionJobs.matchDueAt)))
+);
+
 export async function claimAuctionJob(db: Database): Promise<AuctionJob | null> {
+    // 계정·캐시 조인과 선점 트랜잭션은 처리할 작업이 있을 때만 실행한다.
+    const [due] = await db
+        .select({ id: riotAuctionJobs.accountId })
+        .from(riotAuctionJobs)
+        .where(jobDue)
+        .limit(1);
+    if (!due) return null;
     for (;;) {
         const job = await claimOrDiscard(db);
         if (job !== 'discarded') return job;
@@ -194,8 +208,6 @@ export async function claimAuctionJob(db: Database): Promise<AuctionJob | null> 
 
 async function claimOrDiscard(db: Database): Promise<AuctionJob | 'discarded' | null> {
     return db.transaction(async (tx) => {
-        const rankDue = sql<boolean>`${riotAuctionJobs.rankDueAt} <= ${dbNow}`;
-        const matchDue = sql<boolean>`${riotAuctionJobs.matchDueAt} <= ${dbNow}`;
         const [next] = await tx
             .select({
                 job: riotAuctionJobs,
@@ -209,16 +221,7 @@ async function claimOrDiscard(db: Database): Promise<AuctionJob | 'discarded' | 
             .from(riotAuctionJobs)
             .innerJoin(riotAccounts, eq(riotAccounts.id, riotAuctionJobs.accountId))
             .leftJoin(riotAuctionCache, eq(riotAuctionCache.accountId, riotAuctionJobs.accountId))
-            .where(
-                and(
-                    lte(riotAuctionJobs.availableAt, dbNow),
-                    or(
-                        rankDue,
-                        matchDue,
-                        and(isNull(riotAuctionJobs.rankDueAt), isNull(riotAuctionJobs.matchDueAt))
-                    )
-                )
-            )
+            .where(jobDue)
             .orderBy(
                 sql`case when ${rankDue} then 0 else 1 end`,
                 asc(riotAuctionJobs.availableAt),

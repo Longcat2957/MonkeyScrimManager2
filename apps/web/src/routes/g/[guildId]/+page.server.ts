@@ -13,10 +13,16 @@ import { findMockNextScrim, listMockActiveScrims } from '#lib/mocks/scrims.ts';
 import { findMockGuild } from '#lib/mocks/session.ts';
 import { getDb } from '#lib/server/db/index.ts';
 import { listMatches } from '#lib/server/matches/queries.ts';
-import { findNextScrim, listActiveScrims, readGuild } from '#lib/server/scrims/queries.ts';
-import { readSeasonTitles } from '#lib/server/records/season-titles.ts';
+import { findNextScrim, listActiveScrims } from '#lib/server/scrims/queries.ts';
+import { getSeasonLeaders } from '#lib/server/records/queries.ts';
 import { randomChampionSplash } from '#lib/server/ddragon/champions.ts';
-import { getRankingPage, latestDataDragonVersion, POSITION_KEYS } from '#lib/server/guild/ranking.ts';
+import {
+    getRankingPage,
+    latestDataDragonVersion,
+    POSITION_KEYS,
+    RANKING_PAGE_SIZE
+} from '#lib/server/guild/ranking.ts';
+import { queryGuildRanking } from '#lib/server/guild/ranking-queries.ts';
 import { getRecordSeasons, mockRecordSeasons } from '#lib/server/records/seasons.ts';
 import type { RecordSeasonSelection } from '#lib/features/seasons.ts';
 import { routeError } from '#lib/server/http.ts';
@@ -25,7 +31,7 @@ import type { Actions, PageServerLoad } from './$types';
 const RECENT_MATCH_LIMIT = 5;
 
 // 포지션마다 순위 첫 쪽을 받는다. 시즌이 없으면 null이다.
-async function loadRanking(
+async function loadMockRanking(
     guildId: string,
     userId: string | null,
     seasonId: string | null
@@ -49,7 +55,7 @@ export const load: PageServerLoad = async ({ parent, params, url, depends, local
 
     // 개발 모드에서 ?preview=error로 한 영역의 조회 실패를 재현한다.
     const preview = dev ? url.searchParams.get('preview') : null;
-    const version = await latestDataDragonVersion();
+    const version = latestDataDragonVersion();
     const mock = dev && Boolean(findMockGuild(params.guildId));
     let seasonSelection: RecordSeasonSelection;
     try {
@@ -61,34 +67,34 @@ export const load: PageServerLoad = async ({ parent, params, url, depends, local
     }
 
     // 각 조회 영역은 독립적으로 실패를 표시하며, 일반 서버에 목 기록을 섞지 않는다.
+    const active = mock ? null : listActiveScrims(getDb(), locals.actor, params.guildId);
+    const userId = user?.userId ?? null;
+    const seasonId = seasonSelection.selectedSeasonId;
     const [next, activeScrims, recentMatches, ranking, achievements] = await Promise.allSettled([
-        mock ? findMockNextScrim(params.guildId) : findNextScrim(getDb(), locals.actor, params.guildId),
-        mock ? listMockActiveScrims(params.guildId) : listActiveScrims(getDb(), locals.actor, params.guildId),
+        active ? active.then(findNextScrim) : findMockNextScrim(params.guildId),
+        active ?? listMockActiveScrims(params.guildId),
         mock
             ? listMockRecentMatches(params.guildId, { fail: preview === 'error', limit: RECENT_MATCH_LIMIT })
             : listMatches(getDb(), locals.actor, params.guildId, {
                   page: 1,
                   pageSize: RECENT_MATCH_LIMIT
               }).then((result) => result.matches),
-        loadRanking(params.guildId, user?.userId ?? null, seasonSelection.selectedSeasonId),
+        mock
+            ? loadMockRanking(params.guildId, userId, seasonId)
+            : queryGuildRanking(getDb(), null, params.guildId, {
+                  offset: 0,
+                  limit: RANKING_PAGE_SIZE,
+                  userId,
+                  seasonId
+              }),
         mock
             ? groupSeasonTitles(mockSeasonTitles(params.guildId))
-            : readGuild(getDb(), locals.actor, params.guildId, async (tx) =>
-                  groupSeasonTitles(
-                      await readSeasonTitles(
-                          tx,
-                          params.guildId,
-                          seasonSelection.selectedSeasonId,
-                          undefined,
-                          1
-                      )
-                  )
-              )
+            : getSeasonLeaders(getDb(), locals.actor, params.guildId, seasonId).then(groupSeasonTitles)
     ]);
 
     const nextScrim: NextScrim | null =
         next.status === 'fulfilled' && next.value
-            ? { ...next.value, artUrl: await randomChampionSplash(version) }
+            ? { ...next.value, artUrl: await randomChampionSplash(await version) }
             : null;
 
     return {

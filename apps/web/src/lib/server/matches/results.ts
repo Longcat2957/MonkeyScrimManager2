@@ -1,4 +1,4 @@
-import { noteGameNumber } from '../operations/context.ts';
+import { measureActionPhase, noteGameNumber } from '../operations/context.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
 import type { RoflPreview } from '../../features/matches/rofl-preview.ts';
@@ -738,18 +738,20 @@ async function prepareFreshImport(
     let identity: RoflIdentity[];
     try {
         const { prepareRoflInWorker } = await import('../rofl/processing-worker.ts');
-        ({ identity, prepared } = await prepareRoflInWorker(
-            input.bytes,
-            {
-                guildId,
-                scrimId,
-                matchId,
-                gameId: randomUUID(),
-                gameNumber: input.nextGameNumber,
-                uploadedByUserId: user.userId,
-                uploadedAt: new Date()
-            },
-            dependencies.roflProcessing
+        ({ identity, prepared } = await measureActionPhase('roflParseMs', () =>
+            prepareRoflInWorker(
+                input.bytes,
+                {
+                    guildId,
+                    scrimId,
+                    matchId,
+                    gameId: randomUUID(),
+                    gameNumber: input.nextGameNumber,
+                    uploadedByUserId: user.userId,
+                    uploadedAt: new Date()
+                },
+                dependencies.roflProcessing
+            )
         ));
     } catch (error) {
         if (error instanceof RoflError)
@@ -757,7 +759,9 @@ async function prepareFreshImport(
         throw error;
     }
     validateProjection(prepared);
-    const resolved = await resolveReplayAccounts(prepared, dependencies);
+    const resolved = await measureActionPhase('riotAccountsMs', () =>
+        resolveReplayAccounts(prepared, dependencies)
+    );
     return { prepared, identity, resolved, fingerprint: resultFingerprint(prepared, resolved) };
 }
 
@@ -802,8 +806,11 @@ async function processMatchRofl(
     if (input.previewDigest !== undefined && !/^[a-f0-9]{64}$/.test(input.previewDigest))
         throw new DomainError('INVALID_INPUT', '등록값 미리보기를 다시 확인해 주세요');
     const access = { db, discord: dependencies.discord };
-    const live = mode === 'preview' ? await readLiveGuildMembership(user, guildId, access) : null;
-    const guild = live ? await live(db) : await requireGuildMember(user, guildId, access);
+    const { live, guild } = await measureActionPhase('membershipMs', async () => {
+        const live = mode === 'preview' ? await readLiveGuildMembership(user, guildId, access) : null;
+        const guild = live ? await live(db) : await requireGuildMember(user, guildId, access);
+        return { live, guild };
+    });
     const before = await findMatch(db, guildId, matchId);
     await requireUploader(db, user, guild.isAdmin, matchId, input);
     const fileSha256 = createHash('sha256').update(input.bytes).digest('hex');
@@ -818,60 +825,64 @@ async function processMatchRofl(
         ? null
         : await prepareFreshImport(user, guildId, before.scrim.id, matchId, input, dependencies);
     try {
-        return await db.transaction(
-            async (tx) => {
-                if (!live) await lockResultUsers(tx, user, guildId, before.match, fresh?.resolved ?? []);
-                const accounts = fresh ? await readReplayAccounts(tx, guildId, fresh.resolved, !live) : [];
-                const context = live
-                    ? { ...(await findMatch(tx, guildId, matchId)), guild: await live(tx) }
-                    : await lockMatch(tx, user, guildId, matchId, false, true);
-                const lineup = await requireUploader(tx, user, context.guild.isAdmin, matchId, input);
-                const replay = await existingImport(tx, matchId, input, fileSha256);
-                if (replay?.kind === 'replay') return replayResult(replay.result);
-                await requireCurrentSlot(tx, context, input);
-                if (!context.scrim.mmrSeasonId) conflict('내전에 고정된 MMR 시즌이 없어요');
-                if (!lineup.confirmedAt) conflict('먼저 경기 출전 라인업을 확정해 주세요');
-                const players = await validateLineupRoster(tx, context.match, lineup.players, true);
-                let candidate: ResultCandidate;
-                if (replay?.kind === 'cancelled') {
-                    candidate = await restoredCandidate(tx, context, input, replay.source, players);
-                } else {
-                    if (!fresh) conflict('복구할 결과와 확정 라인업을 다시 확인해 주세요');
-                    const { prepared, identity, fingerprint } = fresh;
-                    const [duplicate] = await tx
-                        .select({ id: matchRoflImports.roflMetadataId })
-                        .from(matchRoflImports)
-                        .where(eq(matchRoflImports.resultFingerprint, fingerprint))
-                        .limit(1);
-                    if (duplicate) conflict('같은 게임의 결과가 이미 등록되어 있어요', 'ROFL_REGISTERED');
-                    candidate = freshCandidate(
-                        prepared,
-                        identity,
-                        accounts,
-                        players,
-                        context.match,
-                        input.blueTeamSlot,
-                        fingerprint
-                    );
-                }
-                if (mode === 'preview' || input.previewDigest !== undefined) {
-                    const preview = previewResult(context, input, fileSha256, candidate);
-                    if (mode === 'preview') return preview;
-                    if (preview.digest !== input.previewDigest)
-                        conflict('등록값이 변경됐어요. 미리보기를 다시 확인해 주세요', 'PREVIEW_CHANGED');
-                }
-                if (fresh && !replay) {
-                    await persistReplayAccounts(tx, guildId, user, candidate.players, fresh.resolved);
-                    const { rows } = fresh.prepared;
-                    await tx.insert(roflMetadata).values(rows.metadata);
-                    await tx.insert(roflParticipants).values(rows.participants);
-                    await tx.insert(roflGameDataV1).values(rows.gameData);
-                    await tx.insert(roflParticipantDataV1).values(rows.participantData);
-                }
-                return saveGameResult(tx, user, guildId, context, input, candidate);
-            },
-            live ? { accessMode: 'read only', isolationLevel: 'repeatable read' } : undefined
-        );
+        const transact = () =>
+            db.transaction(
+                async (tx) => {
+                    if (!live) await lockResultUsers(tx, user, guildId, before.match, fresh?.resolved ?? []);
+                    const accounts = fresh
+                        ? await readReplayAccounts(tx, guildId, fresh.resolved, !live)
+                        : [];
+                    const context = live
+                        ? { ...(await findMatch(tx, guildId, matchId)), guild: await live(tx) }
+                        : await lockMatch(tx, user, guildId, matchId, false, true);
+                    const lineup = await requireUploader(tx, user, context.guild.isAdmin, matchId, input);
+                    const replay = await existingImport(tx, matchId, input, fileSha256);
+                    if (replay?.kind === 'replay') return replayResult(replay.result);
+                    await requireCurrentSlot(tx, context, input);
+                    if (!context.scrim.mmrSeasonId) conflict('내전에 고정된 MMR 시즌이 없어요');
+                    if (!lineup.confirmedAt) conflict('먼저 경기 출전 라인업을 확정해 주세요');
+                    const players = await validateLineupRoster(tx, context.match, lineup.players, true);
+                    let candidate: ResultCandidate;
+                    if (replay?.kind === 'cancelled') {
+                        candidate = await restoredCandidate(tx, context, input, replay.source, players);
+                    } else {
+                        if (!fresh) conflict('복구할 결과와 확정 라인업을 다시 확인해 주세요');
+                        const { prepared, identity, fingerprint } = fresh;
+                        const [duplicate] = await tx
+                            .select({ id: matchRoflImports.roflMetadataId })
+                            .from(matchRoflImports)
+                            .where(eq(matchRoflImports.resultFingerprint, fingerprint))
+                            .limit(1);
+                        if (duplicate) conflict('같은 게임의 결과가 이미 등록되어 있어요', 'ROFL_REGISTERED');
+                        candidate = freshCandidate(
+                            prepared,
+                            identity,
+                            accounts,
+                            players,
+                            context.match,
+                            input.blueTeamSlot,
+                            fingerprint
+                        );
+                    }
+                    if (mode === 'preview' || input.previewDigest !== undefined) {
+                        const preview = previewResult(context, input, fileSha256, candidate);
+                        if (mode === 'preview') return preview;
+                        if (preview.digest !== input.previewDigest)
+                            conflict('등록값이 변경됐어요. 미리보기를 다시 확인해 주세요', 'PREVIEW_CHANGED');
+                    }
+                    if (fresh && !replay) {
+                        await persistReplayAccounts(tx, guildId, user, candidate.players, fresh.resolved);
+                        const { rows } = fresh.prepared;
+                        await tx.insert(roflMetadata).values(rows.metadata);
+                        await tx.insert(roflParticipants).values(rows.participants);
+                        await tx.insert(roflGameDataV1).values(rows.gameData);
+                        await tx.insert(roflParticipantDataV1).values(rows.participantData);
+                    }
+                    return saveGameResult(tx, user, guildId, context, input, candidate);
+                },
+                live ? { accessMode: 'read only', isolationLevel: 'repeatable read' } : undefined
+            );
+        return await measureActionPhase('transactionMs', transact);
     } catch (error) {
         const cause = error instanceof Error && 'cause' in error ? error.cause : error;
         if (cause && typeof cause === 'object' && 'code' in cause && cause.code === '23505')

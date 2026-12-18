@@ -8,6 +8,10 @@ import { renderMetrics } from '../../../../src/lib/server/operations/metrics.ts'
 import * as schema from '../../../../src/lib/server/db/schema.ts';
 import { actionFailure } from '../../../../src/lib/server/actions.ts';
 import { observeRequest } from '../../../../src/lib/server/operations/context.ts';
+import { claimPublication } from '../../../../src/lib/server/discord/publications.ts';
+import { queryGuildRanking } from '../../../../src/lib/server/guild/ranking-queries.ts';
+import { claimAuctionJob } from '../../../../src/lib/server/riot/auction-cache.ts';
+import { createGameFixture } from '../../support/domain-fixtures.ts';
 import { createTestDatabase } from '../../support/database.ts';
 import { OperationLimitError } from '../../../../src/lib/server/operations/errors.ts';
 
@@ -295,4 +299,33 @@ test('연결을 차례로 빌린 요청의 Promise·콜백·트랜잭션 쿼리�
     assert.ok(out.includes(`msm2_db_statement_repeats_total{query_id="${id}",route="/second"} 1\n`));
     assert.ok(out.includes(`msm2_db_statement_errors_total{query_id="${failedId}",route="/second"} 1\n`));
     assert.doesNotMatch(out + logs.join(''), /private-query-parameter|private_failure|select id from/);
+});
+
+test('홈 순위는 한 번에 집계하고 유휴 게시·경매 작업은 각각 한 번만 조회한다', async (t) => {
+    const f = await createGameFixture(t);
+    const game = await f.createGame(f.db, 1);
+    await f.apply(game.id);
+    let calls = 0;
+    const db = drizzle({
+        client: f.pool,
+        schema,
+        logger: {
+            logQuery() {
+                calls++;
+            }
+        }
+    });
+    const home = await queryGuildRanking(db, null, f.guildId, {
+        offset: 0,
+        limit: 1,
+        userId: f.users[5]!.id
+    });
+    assert.equal(home?.positions.top.me?.rank, 2);
+    assert.ok(calls > 0 && calls <= 7, `홈 순위 SQL ${calls}회`);
+    calls = 0;
+    assert.deepEqual(await claimPublication(db, 'idle-worker'), []);
+    assert.equal(calls, 1);
+    calls = 0;
+    assert.equal(await claimAuctionJob(db), null);
+    assert.equal(calls, 1);
 });

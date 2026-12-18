@@ -240,17 +240,21 @@ docker compose logs --no-log-prefix web \
 | `method` | 허용된 HTTP method |
 | `status` | 응답 상태 |
 | `code` | 허용된 업무·운영 오류 코드. 부분 실패를 복구한 200 응답에도 운영 코드가 남을 수 있다 |
-| `action` / `reason` | 요청 오류에서 서버가 확인한 작업명·세부 사유. 예를 들어 경매 낙찰 시 포인트가 부족하면 `award`와 `AUCTION_POINTS_EXCEEDED`가 기록된다. 길드 관리자의 오류 상세와 요청 ID로 연결한다 |
+| `action` / `reason` | 서버에 등록된 작업명과 오류가 있을 때의 세부 사유. 예를 들어 경매 낙찰 시 포인트가 부족하면 `award`와 `AUCTION_POINTS_EXCEEDED`가 기록된다. 길드 관리자의 오류 상세와 요청 ID로 연결한다 |
 | `durationMs` | 서버가 응답 객체를 만들 때까지의 전체 시간 |
 | `phases.sessionMs` | 세션 검증 |
-| `phases.accessMs` | 길드 접근 확인 |
+| `phases.accessMs` | 서버 훅의 길드 접근 확인 |
+| `phases.membershipMs` | 내전·경매 변경과 ROFL 미리보기·등록 시 실시간 Discord 권한 확인 |
+| `phases.roflBodyMs` / `roflParseMs` | ROFL 폼 수신·읽기와 워커의 파일 처리 |
+| `phases.riotAccountsMs` | ROFL 출전자 Riot 계정 확인에 걸린 실제 경과 시간. 병렬 호출을 포함한다 |
+| `phases.transactionMs` | 내전·경매 변경 또는 ROFL 검증·등록 트랜잭션의 연결 대기부터 종료까지 |
 | `db.count` | SQL 호출 수. 트랜잭션 제어 포함 |
 | `db.totalMs` / `maxMs` | SQL 누적·최대 |
 | `db.waitMs` | DB 풀 연결 대기 |
 | `db.slow` | 200ms 이상 SQL 수 |
 | `upstream.*` | 외부 호출 수·누적·최대 |
 
-`durationMs`와 `db.totalMs`는 더해도 전체와 정확히 같지 않다. 렌더링·직렬화·대기 시간이 따로 있기 때문이다. `upstream`은 실제 호출이 있을 때만 포함된다.
+요청이 거친 작업 구간만 기록한다. 작업 구간에는 해당 구간의 DB·외부 호출 시간이 포함되므로 각 항목을 합산하지 않는다. 같은 작업의 응답 시간을 비교할 때는 `route`와 `action`을 함께 보고, 병렬 요청의 누적 시간은 `upstream`에서 확인한다.
 
 ## 느린 SQL
 

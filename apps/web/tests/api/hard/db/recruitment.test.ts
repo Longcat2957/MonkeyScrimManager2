@@ -31,6 +31,7 @@ import {
     getScrim,
     getScrimDetail,
     getScrimSettings,
+    findNextScrim,
     listActiveScrims,
     listRegistrationAccounts,
     listScrims
@@ -312,7 +313,14 @@ test('공개 조회는 본인 신청과 운영 권한을 다른 실행자에게 
     const list = await listScrims(f.db, null, f.guildId, { status: 'recruit', page: 1, pageSize: 20 });
     assert.equal(list.total, 1);
     assert.equal(list.scrims[0]?.registered, 1);
-    assert.equal((await listActiveScrims(f.db, null, f.guildId)).length, 1);
+    const active = await listActiveScrims(f.db, null, f.guildId);
+    assert.equal(active.length, 1);
+    assert.equal(findNextScrim(active)?.kind, 'open');
+    const next = findNextScrim(await listActiveScrims(f.db, f.manager, f.guildId));
+    assert.equal(next?.kind, 'mine');
+    assert.equal(next?.scrim.id, f.scrimId);
+    assert.equal(next?.hardFearless, f.input.hardFearless);
+    assert.equal(findNextScrim([]), null);
     assert.equal(
         (await listRegistrationAccounts(f.db, f.manager, f.guildId)).primaryAccountId,
         f.accounts[0]!.id

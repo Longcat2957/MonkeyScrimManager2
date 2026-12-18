@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { LolPosition } from '../../features/guild/types.ts';
 import type { ChampionRef, PlayerGame } from '../../features/players/types.ts';
 import type { Actor } from '../auth/types.ts';
@@ -36,7 +36,7 @@ import { INITIAL_MMR } from '../mmr/rules.ts';
 import { readGuild } from '../scrims/queries.ts';
 import type { ScrimAccessDependencies } from '../scrims/service.ts';
 import { selectRecordSeason } from './seasons.ts';
-import { readSeasonTitles } from './season-titles.ts';
+import { readSeasonTitles, type SeasonTitleCache } from './season-titles.ts';
 import { gameHistoryOrder } from './game-history-order.ts';
 
 type ChampionResolver = (id: string) => ChampionRef;
@@ -50,21 +50,54 @@ export type GuildPlayerRecords = {
 };
 type RecordedGame = { id: string; durationSec: number | null; kills: number | null };
 
-/** 현재 계정 연결과 무관하게 당시 출전자 및 Game에 채택된 ROFL만 전적의 원천으로 사용한다. */
-async function recordsInTransaction(
+type SeasonCache = SeasonTitleCache & { records?: Awaited<ReturnType<typeof readRecordRows>> };
+type CachedSnapshot = { data: SeasonCache; expires: ReturnType<typeof setTimeout> };
+const seasonCaches = new WeakMap<Database, Map<string, CachedSnapshot>>();
+
+// readGuild의 읽기 전용 반복 읽기 안에서만 사용한다. 다른 쓰기가 커밋되면 새 스냅샷에서 다시 집계한다.
+// 서버·시즌별 원자료만 잠시 공유하고, 권한·공개 설정·챔피언 표시는 공유하지 않는다.
+async function seasonCache(
+    db: Database,
     tx: Transaction,
     guildId: string,
-    seasonId: string | null,
-    champion: ChampionResolver
-) {
-    if (!seasonId)
-        return {
-            players: [] as GuildPlayerRecords[],
-            allGames: [] as PlayerGame[],
-            recordedGames: [] as RecordedGame[]
-        };
+    seasonId: string | null
+): Promise<SeasonCache> {
+    if (!seasonId) return {};
+    const { rows } = await tx.execute<{ snapshot: string }>(
+        sql`select pg_current_snapshot()::text as snapshot`
+    );
+    const key = `${guildId}:${seasonId}:${rows[0]!.snapshot}`;
+    let entries = seasonCaches.get(db);
+    if (!entries) {
+        entries = new Map();
+        seasonCaches.set(db, entries);
+    }
+    const hit = entries.get(key);
+    if (hit) return hit.data;
+    if (entries.size >= 4) {
+        const [oldest, value] = entries.entries().next().value!;
+        clearTimeout(value.expires);
+        entries.delete(oldest);
+    }
+    const data: SeasonCache = {};
+    const expires = setTimeout(() => entries.delete(key), 60_000).unref();
+    entries.set(key, { data, expires });
+    return data;
+}
+
+async function readRecordRows(tx: Transaction, guildId: string, seasonId: string) {
     const completed = await tx
-        .select({ game: games, scrimTitle: scrims.title, result: roflGameDataV1 })
+        .select({
+            game: {
+                id: games.id,
+                matchId: games.matchId,
+                roflMetadataId: games.roflMetadataId,
+                startedAt: games.startedAt,
+                winnerSide: games.winnerSide
+            },
+            scrimTitle: scrims.title,
+            gameLengthMs: roflGameDataV1.gameLengthMs
+        })
         .from(games)
         .innerJoin(scrims, eq(scrims.id, games.scrimId))
         .innerJoin(matches, eq(matches.id, games.matchId))
@@ -85,10 +118,17 @@ async function recordsInTransaction(
     const participants = completed.length
         ? await tx
               .select({
-                  participant: gameParticipants,
+                  participant: {
+                      gameId: gameParticipants.gameId,
+                      roflMetadataId: gameParticipants.roflMetadataId,
+                      position: gameParticipants.position,
+                      side: gameParticipants.side,
+                      displayName: gameParticipants.displayName
+                  },
                   userId: scrimParticipants.userId,
                   mmr: userPositionMmr.mmr,
-                  data: roflParticipantDataV1
+                  championId: roflParticipantDataV1.champion,
+                  stats: roflParticipantDataV1.stats
               })
               .from(gameParticipants)
               .innerJoin(scrimParticipants, eq(scrimParticipants.id, gameParticipants.scrimParticipantId))
@@ -132,6 +172,28 @@ async function recordsInTransaction(
               )
               .orderBy(asc(gameParticipants.roflParticipantIndex))
         : [];
+    return { completed, participants };
+}
+
+/** 현재 계정 연결과 무관하게 당시 출전자 및 Game에 채택된 ROFL만 전적의 원천으로 사용한다. */
+async function recordsInTransaction(
+    tx: Transaction,
+    guildId: string,
+    seasonId: string | null,
+    champion: ChampionResolver,
+    cache: SeasonCache,
+    userId?: string
+) {
+    if (!seasonId)
+        return {
+            titles: [],
+            players: [] as GuildPlayerRecords[],
+            allGames: [] as PlayerGame[],
+            recordedGames: [] as RecordedGame[]
+        };
+    const source = cache.records ?? (await readRecordRows(tx, guildId, seasonId));
+    const { completed, participants } = source;
+    if (completed.length <= 1000 && participants.length <= 10000) cache.records = source;
     const identities = await readPublicIdentities(
         tx,
         participants.map((entry) => entry.userId),
@@ -146,36 +208,35 @@ async function recordsInTransaction(
     }
     const players = new Map<string, GuildPlayerRecords>();
     const allGames: PlayerGame[] = [];
-    const recordedGames = completed.map(({ game, result }) => {
+    const recordedGames = completed.map(({ game, gameLengthMs }) => {
         const roster = (participantsByGame.get(game.id) ?? []).filter(
             (entry) => entry.participant.roflMetadataId === game.roflMetadataId
         );
-        const kills = roster.map((entry) => entry.data?.stats.kills ?? null);
+        const kills = roster.map((entry) => entry.stats?.kills ?? null);
         return {
             id: game.id,
-            durationSec: result ? Math.floor(result.gameLengthMs / 1000) : null,
+            durationSec: gameLengthMs !== null ? Math.floor(gameLengthMs / 1000) : null,
             kills:
                 roster.length === 10 && kills.every((value) => value !== null)
                     ? kills.reduce<number>((sum, value) => sum + value!, 0)
                     : null
         };
     });
-    for (const { game, scrimTitle, result } of completed) {
+    for (const { game, scrimTitle, gameLengthMs } of completed) {
         const roster = (participantsByGame.get(game.id) ?? []).filter(
             (entry) => entry.participant.roflMetadataId === game.roflMetadataId
         );
-        for (const { participant, userId, data, mmr } of roster) {
-            const s = data?.stats;
+        for (const { participant, userId, championId, stats: s, mmr } of roster) {
             const teammates = roster.filter((entry) => entry.participant.side === participant.side);
-            const kills = teammates.map((entry) => entry.data?.stats.kills ?? null);
+            const kills = teammates.map((entry) => entry.stats?.kills ?? null);
             const record: PlayerGame = {
                 matchId: game.matchId,
                 gameId: game.id,
                 scrimTitle,
                 playedAt: game.startedAt?.toISOString() ?? null,
                 win: game.winnerSide === participant.side,
-                champion: data?.champion
-                    ? champion(data.champion)
+                champion: championId
+                    ? champion(championId)
                     : { id: 'unknown', name: '미확인', iconUrl: null },
                 position: participant.position,
                 kills: s?.kills ?? null,
@@ -193,7 +254,7 @@ async function recordsInTransaction(
                     teammates.length === 5 && kills.every((value) => value !== null)
                         ? kills.reduce<number>((sum, value) => sum + value!, 0)
                         : null,
-                durationSec: result ? Math.floor(result.gameLengthMs / 1000) : null,
+                durationSec: gameLengthMs !== null ? Math.floor(gameLengthMs / 1000) : null,
                 teammates: teammates.flatMap((entry) => {
                     const identity = entry.userId ? identities.get(entry.userId) : undefined;
                     return identity && entry.userId !== userId
@@ -223,7 +284,20 @@ async function recordsInTransaction(
             players.set(userId, player);
         }
     }
-    return { players: [...players.values()], allGames, recordedGames };
+    const titles = await readSeasonTitles(tx, guildId, seasonId, userId, { cache, identities });
+    return { players: [...players.values()], allGames, recordedGames, titles };
+}
+
+export async function getSeasonLeaders(
+    db: Database,
+    actor: Actor | null,
+    guildId: string,
+    seasonId: string | null
+) {
+    return readGuild(db, actor, guildId, async (tx) => {
+        const cache = await seasonCache(db, tx, guildId, seasonId);
+        return readSeasonTitles(tx, guildId, seasonId, undefined, { leadersOnly: true, cache });
+    });
 }
 
 export async function getGuildRecords(
@@ -235,10 +309,10 @@ export async function getGuildRecords(
 ) {
     return readGuild(db, actor, guildId, async (tx) => {
         const selection = await selectRecordSeason(tx, guildId, seasonId);
+        const cache = await seasonCache(db, tx, guildId, selection.selectedSeasonId);
         return {
             ...selection,
-            titles: await readSeasonTitles(tx, guildId, selection.selectedSeasonId),
-            ...(await recordsInTransaction(tx, guildId, selection.selectedSeasonId, champion))
+            ...(await recordsInTransaction(tx, guildId, selection.selectedSeasonId, champion, cache))
         };
     });
 }
@@ -338,7 +412,8 @@ export async function getPlayerRecords(
                 : [];
             const selection = await selectRecordSeason(tx, guildId, seasonId);
             const selectedId = selection.selectedSeasonId;
-            const records = await recordsInTransaction(tx, guildId, selectedId, champion);
+            const cache = await seasonCache(db, tx, guildId, selectedId);
+            const records = await recordsInTransaction(tx, guildId, selectedId, champion, cache, userId);
             const ratings = selectedId
                 ? await tx
                       .select({
@@ -408,7 +483,6 @@ export async function getPlayerRecords(
             return {
                 ...selection,
                 ...records,
-                titles: await readSeasonTitles(tx, guildId, selectedId, userId),
                 player: {
                     userId: identity.userId,
                     displayName: publicDisplayName(identity),

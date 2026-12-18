@@ -1,13 +1,15 @@
 import { sql } from 'drizzle-orm';
 import type { SeasonTitleHolder } from '../../features/players/achievements.ts';
-import { publicDisplayName, readPublicIdentities } from '../accounts/public-identity.ts';
+import { publicDisplayName, readPublicIdentities, type PublicIdentity } from '../accounts/public-identity.ts';
 import type { Transaction } from '../db/types.ts';
 import { completedBo3, titleGames } from '../matches/title-scope.ts';
 
 type RankedPlayer = Omit<SeasonTitleHolder, 'displayName' | 'iconUrl'>;
 
-/** The profiler and the service use the same bound query. Only the final projection loses numeric precision. */
-export function seasonTitleQuery(guildId: string, seasonId: string, userId?: string, rankLimit = 10) {
+export type SeasonTitleCache = { ranks?: RankedPlayer[] };
+
+/** 동점 순위는 원래 정밀도로 판정한 뒤 마지막에 표시용 점수로 변환한다. */
+export function seasonTitleQuery(guildId: string, seasonId: string) {
     return sql`with ${titleGames(guildId, { seasonId })}, ${completedBo3},
     players as (
         select g.game_id, g.match_id, g.game_number, g.game_length_ms as ms,
@@ -82,25 +84,37 @@ export function seasonTitleQuery(guildId: string, seasonId: string, userId?: str
     )
     select user_id as "userId", title_id as "titleId", position, score::double precision as score,
            sample::integer as sample, place::integer as rank, place = 1 and shared as tied
-    from ranked where place <= ${userId === undefined ? rankLimit : 1}
-    ${userId === undefined ? sql`` : sql`and user_id = ${userId}`} order by title_id, position, place, user_id`;
+    from ranked where place <= 10 order by title_id, position, place, user_id`;
 }
 
-/** Call within readGuild after season selection; userId, if provided, is the resolved internal record user. */
+/** 홈·개인 칭호는 같은 상위 10위에서 공동 1위를 모두 보존한다. */
 export async function readSeasonTitles(
     tx: Transaction,
     guildId: string,
     seasonId: string | null,
     userId?: string,
-    rankLimit = 10
+    options: {
+        cache?: SeasonTitleCache;
+        leadersOnly?: boolean;
+        identities?: ReadonlyMap<string, PublicIdentity>;
+    } = {}
 ): Promise<SeasonTitleHolder[]> {
     if (!seasonId) return [];
-    const { rows } = await tx.execute<RankedPlayer>(seasonTitleQuery(guildId, seasonId, userId, rankLimit));
-    const identities = await readPublicIdentities(
-        tx,
-        rows.map((row) => row.userId),
-        guildId
-    );
+    const { cache } = options;
+    const ranks = cache?.ranks ?? (await tx.execute<RankedPlayer>(seasonTitleQuery(guildId, seasonId))).rows;
+    if (cache && ranks.length <= 2000) cache.ranks = ranks;
+    const rows =
+        userId === undefined && !options.leadersOnly
+            ? ranks
+            : ranks.filter((row) => row.rank === 1 && (userId === undefined || row.userId === userId));
+    // 전적 조회는 같은 트랜잭션에서 방금 읽은 출전자의 공개 정보를 사용한다.
+    const identities =
+        options.identities ??
+        (await readPublicIdentities(
+            tx,
+            rows.map((row) => row.userId),
+            guildId
+        ));
     return rows.map((row) => {
         const identity = identities.get(row.userId)!;
         return {

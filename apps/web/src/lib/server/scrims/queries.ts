@@ -26,7 +26,7 @@ import {
     scrims
 } from '../db/schema.ts';
 import { DomainError } from '../errors.ts';
-import { assertGuildView, requireGuildView } from '../guild/access.ts';
+import { assertGuildView } from '../guild/access.ts';
 import { settingsFromRow, type ScrimAccessDependencies } from './service.ts';
 import { requireUuid } from './validation.ts';
 
@@ -43,9 +43,9 @@ export async function readGuild<T>(
     actor: Actor | null,
     guildId: string,
     read: (tx: Transaction, user: Actor | null, guild: GuildContext) => Promise<T>,
-    access?: ScrimAccessDependencies
+    _access?: ScrimAccessDependencies
 ): Promise<T> {
-    await requireGuildView(actor, guildId, { ...access, db });
+    // 권한과 조회 대상 모두 같은 읽기 전용 스냅샷에서 확인한다.
     return db.transaction(
         async (tx) => {
             const guild = await assertGuildView(tx, actor, guildId);
@@ -82,7 +82,9 @@ export async function findScrim(tx: Transaction, guildId: string, scrimId: strin
     return row ?? null;
 }
 
-async function listItems(tx: Transaction, rows: ScrimRow[], user: Actor | null): Promise<ScrimListItem[]> {
+type ActiveScrim = ScrimListItem & { hardFearless: boolean };
+
+async function listItems(tx: Transaction, rows: ScrimRow[], user: Actor | null): Promise<ActiveScrim[]> {
     if (!rows.length) return [];
     const active = await tx
         .select({
@@ -121,6 +123,7 @@ async function listItems(tx: Transaction, rows: ScrimRow[], user: Actor | null):
         return {
             id: row.id,
             title: row.title,
+            hardFearless: row.isHardFearless,
             status: row.status,
             scheduledAt: row.expectedStartAt?.toISOString() ?? null,
             formationMethod: row.formationMethod,
@@ -473,7 +476,7 @@ export async function listActiveScrims(
     actor: Actor | null,
     guildId: string,
     access?: ScrimAccessDependencies
-): Promise<ScrimListItem[]> {
+) {
     return readGuild(
         db,
         actor,
@@ -495,12 +498,7 @@ export async function listActiveScrims(
     );
 }
 
-export async function findNextScrim(
-    db: Database,
-    actor: Actor | null,
-    guildId: string
-): Promise<Omit<NextScrim, 'artUrl'> | null> {
-    const active = await listActiveScrims(db, actor, guildId);
+export function findNextScrim(active: ActiveScrim[]): Omit<NextScrim, 'artUrl'> | null {
     const priority = ['selected', 'standby'];
     const mine = active
         .filter((item) => item.myRegistration && priority.includes(item.myRegistration))
@@ -514,6 +512,5 @@ export async function findNextScrim(
     );
     const chosen = mine ?? open;
     if (!chosen) return null;
-    const row = await getScrim(db, actor, guildId, chosen.id);
-    return row ? { kind: mine ? 'mine' : 'open', scrim: chosen, hardFearless: row.hardFearless } : null;
+    return { kind: mine ? 'mine' : 'open', scrim: chosen, hardFearless: chosen.hardFearless };
 }

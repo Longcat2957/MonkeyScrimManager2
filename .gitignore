@@ -13,6 +13,7 @@ dist/
 .DS_Store
 Thumbs.db
 vite.config.*.timestamp-*
+.grafana
 
 # 로컬 샘플·분석 결과·검토 산출물
 /samples/

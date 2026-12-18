@@ -46,13 +46,15 @@ import {
 } from '../db/schema.ts';
 import { DomainError } from '../errors.ts';
 import { selectRecordSeason } from '../records/seasons.ts';
-import { readGuild } from '../scrims/queries.ts';
+import { readGuild, toContext } from '../scrims/queries.ts';
+import { readMatchOperationContext } from './operation-context.ts';
+import { noteRequestTarget } from '../operations/context.ts';
 import { requireUuid } from '../scrims/validation.ts';
 import { seriesTitleQuery, setTitleQuery } from './titles.ts';
 
 const teamA = alias(scrimTeams, 'match_team_a');
 const teamB = alias(scrimTeams, 'match_team_b');
-const baseColumns = { match: matches, scrimTitle: scrims.title, teamA: teamA.name, teamB: teamB.name };
+const baseColumns = { match: matches, scrim: scrims, teamA: teamA.name, teamB: teamB.name };
 
 function literalPattern(text: string) {
     return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
@@ -262,11 +264,12 @@ export async function getMatch(
     resolvers: GameResolvers
 ) {
     requireUuid(matchId, '경기');
-    return readGuild(db, actor, guildId, async (tx) => {
+    return readGuild(db, actor, guildId, async (tx, user, guild) => {
         const [row] = await baseQuery(tx)
             .where(and(eq(scrims.guildId, guildId), eq(matches.id, matchId)))
             .limit(1);
         if (!row) return null;
+        noteRequestTarget(guildId, row.scrim.id, matchId);
         const recorded = await tx
             .select({ game: games, metadata: roflMetadata, result: roflGameDataV1 })
             .from(games)
@@ -338,7 +341,7 @@ export async function getMatch(
         }
         const match: MatchDetail = {
             id: row.match.id,
-            scrim: { id: row.match.scrimId, title: row.scrimTitle },
+            scrim: { id: row.match.scrimId, title: row.scrim.title },
             teamA: row.teamA,
             teamB: row.teamB,
             bestOf: row.match.bestOf,
@@ -471,12 +474,14 @@ export async function getMatch(
         }
         const used =
             row.match.isHardFearless && row.match.status === 'in_progress' ? usedBefore(Infinity) : null;
+        const operation = await readMatchOperationContext(tx, user, guild, row);
         return {
             match,
             game,
+            scrim: toContext(row.scrim, guild.isAdmin),
+            operation,
             usedChampions: used?.size ? [...used].map(resolvers.champion) : null,
-            // 서버의 ROFL 귀속 검증이 연결되면 운영자와 실제 출전자에게 업로드를 연다.
-            can: { upload: false }
+            can: { upload: operation.can.upload }
         };
     });
 }

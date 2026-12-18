@@ -1,3 +1,4 @@
+import { measureActionPhase } from '../operations/context.ts';
 import type { Actor } from '../auth/types.ts';
 import { requireUser } from '../auth/guards.ts';
 import type { Database, Transaction } from '../db/types.ts';
@@ -23,12 +24,14 @@ export async function mutateScrim<T>(
     const user = requireUser(actor);
     requireUuid(scrimId, '내전');
     const revision = requireRevision(input.expectedRevision);
-    await requireGuildAdmin(user, guildId, { ...access, db });
-    return db.transaction(async (tx) => {
-        if (options.userLifecycle) await lockUserLifecycleChanges(tx);
-        const row = await lockScrim(tx, user, guildId, scrimId, true, revision);
-        const result = await operation(tx, row, user);
-        await bumpRevision(tx, row.id);
-        return result;
-    });
+    await measureActionPhase('membershipMs', () => requireGuildAdmin(user, guildId, { ...access, db }));
+    return measureActionPhase('transactionMs', () =>
+        db.transaction(async (tx) => {
+            if (options.userLifecycle) await lockUserLifecycleChanges(tx);
+            const row = await lockScrim(tx, user, guildId, scrimId, true, revision);
+            const result = await operation(tx, row, user);
+            await bumpRevision(tx, row.id);
+            return result;
+        })
+    );
 }

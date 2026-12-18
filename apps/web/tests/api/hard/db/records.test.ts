@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
-import { getGuildRecords, getPlayerRecords } from '../../../../src/lib/server/records/queries.ts';
+import {
+    getGuildRecords,
+    getPlayerRecords,
+    getSeasonLeaders
+} from '../../../../src/lib/server/records/queries.ts';
 import { summarize } from '../../../../src/lib/features/players/stats.ts';
 import { champion, createGameFixture, errorCode } from '../../support/domain-fixtures.ts';
 
@@ -18,6 +22,38 @@ async function fixture(t: TestContext) {
     const records = () => getGuildRecords(f.db, null, f.guildId, champion);
     return { ...f, first, second, profile, records };
 }
+
+test('같은 시즌의 홈·전적·개인 칭호는 동점을 보존하고 변경 직후에는 새 기록과 공개 설정을 읽는다', async (t) => {
+    const f = await fixture(t);
+    const leaders = () => getSeasonLeaders(f.db, null, f.guildId, f.season.id);
+    const home = await leaders();
+    assert.ok(home.some((entry) => entry.tied));
+    const records = await f.records();
+    assert.deepEqual(
+        home,
+        records.titles.filter((row) => row.rank === 1)
+    );
+    assert.deepEqual(
+        (await f.profile()).titles,
+        home.filter((row) => row.userId === f.manager.userId)
+    );
+    const custom = await getGuildRecords(f.db, f.manager, f.guildId, (id) => ({
+        ...champion(id),
+        name: '변경'
+    }));
+    assert.equal(custom.allGames[0]?.champion.name, '변경');
+    assert.notEqual(records.allGames[0]?.champion.name, '변경');
+    await f.db
+        .update(schema.users)
+        .set({ publicProfile: false })
+        .where(eq(schema.users.id, f.manager.userId));
+    assert.ok(!(await leaders()).some((entry) => entry.userId === f.manager.userId));
+    await f.db.update(schema.matches).set({ status: 'cancelled' }).where(eq(schema.matches.id, f.match.id));
+    assert.deepEqual((await f.records()).recordedGames, []);
+    assert.deepEqual(await leaders(), []);
+    await f.db.update(schema.guilds).set({ isActive: false }).where(eq(schema.guilds.id, f.guildId));
+    await assert.rejects(f.records(), errorCode('NOT_FOUND'));
+});
 
 test('공개 전적은 완료 Game·실출전만 집계하고 실제 0과 누락 null을 보존한다', async (t) => {
     const f = await fixture(t);

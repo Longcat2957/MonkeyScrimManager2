@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, exists, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type {
     BotPublication,
     BotPublicationKind,
@@ -400,6 +400,21 @@ export async function claimPublication(
 ): Promise<BotPublication[]> {
     if (typeof workerId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(workerId))
         throw new DomainError('INVALID_INPUT', '작업자 식별자가 올바르지 않아요');
+    const expired = and(
+        eq(discordPublicationJobs.status, 'processing'),
+        lte(discordPublicationJobs.leaseUntil, now)
+    );
+    const pending = and(
+        eq(discordPublicationJobs.status, 'pending'),
+        lte(discordPublicationJobs.nextAttemptAt, now)
+    );
+    // 유휴 주기에는 잠금을 잡지 않고, 실제 선점은 트랜잭션 안에서 조건을 다시 확인한다.
+    const [due] = await db
+        .select({ id: discordPublicationJobs.id })
+        .from(discordPublicationJobs)
+        .where(or(expired, pending))
+        .limit(1);
+    if (!due) return [];
     return db.transaction(async (tx) => {
         // 전송 성공 여부를 모르는 신규 글은 자동 생성하지 않는다. 알려진 글의 수정·삭제는 재시도할 수 있다.
         await tx
@@ -409,22 +424,12 @@ export async function claimPublication(
                 errorCode: 'LEASE_EXPIRED',
                 nextAttemptAt: now
             })
-            .where(
-                and(
-                    eq(discordPublicationJobs.status, 'processing'),
-                    lte(discordPublicationJobs.leaseUntil, now)
-                )
-            );
+            .where(expired);
         for (let skipped = 0; skipped < 20; skipped += 1) {
             const [job] = await tx
                 .select()
                 .from(discordPublicationJobs)
-                .where(
-                    and(
-                        eq(discordPublicationJobs.status, 'pending'),
-                        lte(discordPublicationJobs.nextAttemptAt, now)
-                    )
-                )
+                .where(pending)
                 .orderBy(asc(discordPublicationJobs.nextAttemptAt), asc(discordPublicationJobs.id))
                 .limit(1)
                 .for('update', { skipLocked: true });

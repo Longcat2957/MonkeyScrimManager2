@@ -83,24 +83,29 @@ export async function resultReversalBlock(
             and(eq(mmrLedgerEntries.applicationId, application.id), eq(mmrLedgerEntries.kind, 'game_result'))
         );
     if (entries.length !== 10) return '현재 결과의 MMR 반영을 확인해야 해요';
-    for (const { entry, rating } of entries) {
-        if (rating.mmr !== entry.afterMmr) return '후속 경기나 점수 변경이 있어 결과를 취소할 수 없어요';
-        const [later] = await db
-            .select({ id: mmrLedgerEntries.id })
-            .from(mmrLedgerEntries)
-            .leftJoin(gameMmrApplications, eq(gameMmrApplications.id, mmrLedgerEntries.applicationId))
-            .where(
-                and(
-                    eq(mmrLedgerEntries.ratingId, rating.id),
-                    gt(mmrLedgerEntries.revision, entry.revision),
-                    or(
-                        eq(mmrLedgerEntries.kind, 'adjustment'),
-                        and(eq(mmrLedgerEntries.kind, 'game_result'), isNull(gameMmrApplications.reversedAt))
+    const changed = '후속 경기나 점수 변경이 있어 결과를 취소할 수 없어요';
+    if (entries.some(({ entry, rating }) => rating.mmr !== entry.afterMmr)) return changed;
+    // 각 출전자의 점수와 해당 반영 시점의 리비전을 짝지어 후속 변경을 한 번에 찾는다.
+    const [later] = await db
+        .select({ id: mmrLedgerEntries.id })
+        .from(mmrLedgerEntries)
+        .leftJoin(gameMmrApplications, eq(gameMmrApplications.id, mmrLedgerEntries.applicationId))
+        .where(
+            and(
+                or(
+                    ...entries.map(({ entry }) =>
+                        and(
+                            eq(mmrLedgerEntries.ratingId, entry.ratingId),
+                            gt(mmrLedgerEntries.revision, entry.revision)
+                        )
                     )
+                ),
+                or(
+                    eq(mmrLedgerEntries.kind, 'adjustment'),
+                    and(eq(mmrLedgerEntries.kind, 'game_result'), isNull(gameMmrApplications.reversedAt))
                 )
             )
-            .limit(1);
-        if (later) return '후속 경기나 점수 변경이 있어 결과를 취소할 수 없어요';
-    }
-    return null;
+        )
+        .limit(1);
+    return later ? changed : null;
 }

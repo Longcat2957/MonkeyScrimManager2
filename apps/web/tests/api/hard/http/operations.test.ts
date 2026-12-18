@@ -144,7 +144,16 @@ test('실제 upload 동시성 초과는 429·Retry-After로 거절하고 진행 
         blocker.release();
     }
     assert.ok(first);
-    assertAction(await first, 200);
+    const uploaded = await first;
+    assertAction(uploaded, 200);
+    const requestId = uploaded.response.headers.get('x-request-id');
+    await waitFor(() => f.requestObservations.some((line) => line.requestId === requestId));
+    const observation = f.requestObservations.find((line) => line.requestId === requestId)!;
+    assert.equal(observation.action, 'rofl_upload');
+    for (const key of ['membershipMs', 'roflBodyMs', 'roflParseMs', 'riotAccountsMs', 'transactionMs']) {
+        assert.ok(Number.isFinite(observation.phases[key]), key);
+        assert.ok(observation.phases[key]! <= observation.durationMs, key);
+    }
     assert.equal((await f.db.select().from(schema.games)).length, 1);
     const next = await f.record(2, f.file(1_900_000));
     assertAction(next, 200);

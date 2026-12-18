@@ -176,7 +176,14 @@ export async function promoteDueStandby(db: Database): Promise<void> {
             eq(scrimParticipants.id, scrimParticipantRegistrations.scrimParticipantId)
         )
         .innerJoin(scrims, eq(scrims.id, scrimParticipants.scrimId))
-        .where(and(due, eq(scrims.status, 'recruit')));
+        .where(
+            and(
+                due,
+                isNull(scrimParticipantRegistrations.withdrawnAt),
+                eq(scrimParticipantRegistrations.status, 'standby'),
+                eq(scrims.status, 'recruit')
+            )
+        );
     for (const { id } of candidates) {
         await db.transaction(async (tx) => {
             const [open] = await tx

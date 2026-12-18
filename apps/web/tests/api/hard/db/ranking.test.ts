@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
+import type { RankingPage } from '../../../../src/lib/features/guild/types.ts';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
-import { queryRankingPage } from '../../../../src/lib/server/guild/ranking-queries.ts';
+import { queryGuildRanking, queryRankingPage } from '../../../../src/lib/server/guild/ranking-queries.ts';
 import { createGameFixture, errorCode } from '../../support/domain-fixtures.ts';
 
 async function fixture(t: TestContext) {
@@ -37,6 +38,29 @@ test('순위는 현재 시즌 실적만 세고 페이지 밖 본인 순위를 �
         await queryRankingPage(f.db, null, f.otherGuildId, 'top', { offset: 0, limit: 10, userId: null }),
         null
     );
+});
+
+test('홈 순위는 다섯 포지션의 순위와 페이지 밖 본인을 각 포지션 조회와 동일하게 반환한다', async (t) => {
+    const f = await fixture(t);
+    for (const userId of [f.users[5]!.id, f.manager.userId, null]) {
+        for (const offset of [0, 1, 2]) {
+            const options = { userId, offset, limit: 1 };
+            const home = await queryGuildRanking(f.db, null, f.guildId, options);
+            assert.ok(home);
+            for (const position of schema.lolPosition.enumValues) {
+                const single = await queryRankingPage(f.db, null, f.guildId, position, options);
+                const page: RankingPage = home.positions[position];
+                assert.ok(single);
+                assert.deepEqual(single.page, page);
+                assert.deepEqual(
+                    page.entries.map((entry) => entry.rank),
+                    offset < 2 ? [offset + 1] : []
+                );
+                assert.equal(page.hasMore, offset === 0);
+                assert.equal(page.me?.userId ?? null, position === 'top' ? userId : null);
+            }
+        }
+    }
 });
 
 test('탈퇴한 멤버와 기록 없는 초기 점수는 순위와 본인 순위에서 제외한다', async (t) => {

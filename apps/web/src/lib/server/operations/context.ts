@@ -79,6 +79,7 @@ export function errorSnapshot(diag: RequestDiagnostics = {}, status: number, ver
 }
 
 type Duration = { count: number; totalMs: number; maxMs: number };
+type ActionPhase = 'membershipMs' | 'roflBodyMs' | 'roflParseMs' | 'riotAccountsMs' | 'transactionMs';
 type Observation = {
     diagnostics: RequestDiagnostics;
     requestId: string;
@@ -90,6 +91,7 @@ type Observation = {
     code: OperationCode | null;
     sessionMs: number;
     accessMs: number;
+    actionPhases: Partial<Record<ActionPhase, number>>;
     db: Duration & { waitMs: number; slow: number; seen: Set<string> };
     upstream: Record<string, Duration>;
     write: (line: string) => void;
@@ -179,6 +181,18 @@ export function notePhase(name: 'sessionMs' | 'accessMs', durationMs: number) {
     if (current) current[name] = durationMs;
 }
 
+/** 성공·실패 모두 고정된 작업 구간의 경과 시간만 기록한다. 병렬 외부 호출의 누적 시간과 구분한다. */
+export async function measureActionPhase<T>(name: ActionPhase, run: () => Promise<T>): Promise<T> {
+    const current = observations.getStore();
+    if (!current) return run();
+    const started = performance.now();
+    try {
+        return await run();
+    } finally {
+        current.actionPhases[name] = round(performance.now() - started);
+    }
+}
+
 export function noteDatabaseQuery(durationMs: number, ok: boolean, sql?: string) {
     const current = observations.getStore();
     // 관측 실패로 pg의 완료 콜백이나 연결 반환이 중단되면 안 된다.
@@ -251,6 +265,7 @@ export function observeRequest(
         code: null,
         sessionMs: 0,
         accessMs: 0,
+        actionPhases: {},
         db: { count: 0, totalMs: 0, maxMs: 0, waitMs: 0, slow: 0, seen: new Set() },
         upstream: {},
         write
@@ -286,13 +301,13 @@ export function observeRequest(
                         method: state.method,
                         status: state.status,
                         code,
-                        ...(failure || state.status >= 400
-                            ? { action: state.diagnostics.action, reason: failure?.detail?.reason }
-                            : {}),
+                        action: state.diagnostics.action,
+                        reason: failure?.detail?.reason,
                         durationMs: round(durationMs),
                         phases: {
                             sessionMs: round(state.sessionMs),
-                            accessMs: round(state.accessMs)
+                            accessMs: round(state.accessMs),
+                            ...state.actionPhases
                         },
                         db: {
                             count: state.db.count,

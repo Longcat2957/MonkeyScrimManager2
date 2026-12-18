@@ -174,4 +174,8 @@ test('경기 운영 조회는 공개되며 확정 출전자와 관리자의 업�
     assert.equal(player.can.releaseLineup, false);
     assert.equal(manager.can.releaseLineup, true);
     assert.equal(manager.nextGameNumber, 1);
+    const detail = await getMatch(f.db, f.manager, f.guildId, f.match.id, null, resolvers);
+    assert.deepEqual(detail?.operation, manager);
+    assert.equal(detail?.scrim.canManage, true);
+    assert.equal(detail?.can.upload, manager.can.upload);
 });

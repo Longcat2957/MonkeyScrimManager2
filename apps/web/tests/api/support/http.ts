@@ -274,6 +274,7 @@ export async function createHttpFixture(
         action?: string;
         reason?: string;
         durationMs: number;
+        phases: Record<string, number>;
     }[] = [];
     let capturedOutput = '';
     let pendingLine = '';
