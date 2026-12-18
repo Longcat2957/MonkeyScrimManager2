@@ -100,13 +100,14 @@ test('희망 무관과 다른 라인 희망 모두 가장 많이 출전한 라�
         .values(
             LANES.map((position, index) => ({ scrimParticipantId: player.id, position, priority: index + 1 }))
         );
-    assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 무관', mmr: null });
+    assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 기록 없음', mmr: null });
     await f.db.insert(schema.userPositionMmr).values([
         { userId: player.userId!, seasonId: f.season.id, position: 'mid', mmr: 1580 },
         { userId: player.userId!, seasonId: f.season.id, position: 'top', mmr: 1620 }
     ]);
-    await f.createGame(f.db, 1);
-    await f.createGame(f.db, 2);
+    // 승률은 탑(1승)이 더 높아도 출전 수가 더 많은 미드(2패)가 우선이다.
+    await f.createGame(f.db, 1, f.match.id, 'a', { winnerSide: 'red' });
+    await f.createGame(f.db, 2, f.match.id, 'a', { winnerSide: 'red' });
     const last = await f.createGame(f.db, 3, f.match.id, 'a', { startedAt: new Date() });
     await f.db
         .update(schema.gameParticipants)
@@ -138,7 +139,7 @@ test('희망 무관과 다른 라인 희망 모두 가장 많이 출전한 라�
     assert.deepEqual(top.positions, ['top']);
     assert.deepEqual(auctionPosition(top), expected);
     await f.db.update(schema.matches).set({ status: 'cancelled' }).where(eq(schema.matches.id, f.match.id));
-    assert.deepEqual(auctionPosition(await current()), { lane: 'top', label: '희망 탑', mmr: 1620 });
+    assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 기록 없음', mmr: null });
     await f.db.update(schema.scrims).set({ mmrSeasonId: null }).where(eq(schema.scrims.id, f.currentScrimId));
     assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 미확인', mmr: null });
 });
@@ -340,54 +341,73 @@ test('경매는 MSM1처럼 상위 세 챔피언과 여덟 게임만 제공하고
     assert.equal(profile.recentChronologyKnown, true);
 });
 
-test('출전 수가 같은 주력 위치는 기존 개인 전적처럼 최근 확인 기록의 위치를 유지한다', async (t) => {
-    const f = await fixture(t);
-    await f.createGame(f.db, 1, f.match.id, 'a', {
-        startedAt: new Date('2026-01-01T00:00:00Z')
-    });
-    const second = await f.createGame(f.db, 2, f.match.id, 'a', {
-        startedAt: new Date('2026-02-01T00:00:00Z')
-    });
-    const target = await f.draw();
-    const otherIndex = Math.floor(target.index / 5) * 5 + ((target.index + 1) % 5);
-    const recentLane = LANES[(target.index + 1) % 5]!;
-    await f.db
-        .update(schema.gameParticipants)
-        .set({ position: null })
-        .where(
-            and(
-                eq(schema.gameParticipants.gameId, second.id),
-                eq(schema.gameParticipants.scrimParticipantId, f.participants[otherIndex]!.id)
-            )
+test('출전 수가 같으면 승률로, 승률도 같으면 전적 순서로 주력 라인과 MMR을 고른다', async (t) => {
+    for (const sameRate of [false, true]) {
+        const f = await fixture(t);
+        const target = await f.draw();
+        const previousLane = LANES[target.index % 5]!;
+        const side = target.index < 5 ? 'blue' : 'red';
+        await f.createGame(f.db, 1, f.match.id, 'a', {
+            winnerSide: side,
+            startedAt: new Date('2026-01-01T00:00:00Z')
+        });
+        const second = await f.createGame(f.db, 2, f.match.id, 'a', {
+            winnerSide: sameRate ? side : side === 'blue' ? 'red' : 'blue',
+            startedAt: new Date('2026-02-01T00:00:00Z')
+        });
+        const otherIndex = Math.floor(target.index / 5) * 5 + ((target.index + 1) % 5);
+        const recentLane = LANES[(target.index + 1) % 5]!;
+        await f.db
+            .update(schema.gameParticipants)
+            .set({ position: null })
+            .where(
+                and(
+                    eq(schema.gameParticipants.gameId, second.id),
+                    eq(schema.gameParticipants.scrimParticipantId, f.participants[otherIndex]!.id)
+                )
+            );
+        await f.db
+            .update(schema.gameParticipants)
+            .set({ position: recentLane })
+            .where(
+                and(
+                    eq(schema.gameParticipants.gameId, second.id),
+                    eq(schema.gameParticipants.scrimParticipantId, f.participants[target.index]!.id)
+                )
+            );
+        await f.db.insert(schema.userPositionMmr).values([
+            { userId: target.userId, seasonId: f.season.id, position: previousLane, mmr: 1380 },
+            { userId: target.userId, seasonId: f.season.id, position: recentLane, mmr: 1670 }
+        ]);
+        await f.db.insert(schema.scrimParticipantPreferences).values({
+            scrimParticipantId: target.participantId,
+            position: sameRate ? previousLane : recentLane,
+            priority: 1
+        });
+        const expected = sameRate ? recentLane : previousLane;
+        const view = await f.view();
+        const profile = view.openProfile!;
+        assert.ok(profile.laneGames);
+        assert.equal(profile.laneGames[previousLane], 1);
+        assert.equal(profile.laneGames[recentLane], 1);
+        assert.equal(profile.mainLane, expected);
+        const open = view.openLot!;
+        assert.equal(open.mainLane, expected);
+        assert.equal(auctionPosition(open).mmr, sameRate ? 1670 : 1380);
+        assert.deepEqual(open.laneGames, profile.laneGames);
+        await passAuctionLot(
+            f.db,
+            f.manager,
+            f.guildId,
+            f.currentScrimId,
+            { ...(await f.revision()), lotId: target.state.openLotId! },
+            f.access
         );
-    await f.db
-        .update(schema.gameParticipants)
-        .set({ position: recentLane })
-        .where(
-            and(
-                eq(schema.gameParticipants.gameId, second.id),
-                eq(schema.gameParticipants.scrimParticipantId, f.participants[target.index]!.id)
-            )
-        );
-    const profile = (await f.view()).openProfile!;
-    assert.ok(profile.laneGames);
-    assert.equal(profile.laneGames[LANES[target.index % 5]!], 1);
-    assert.equal(profile.laneGames[recentLane], 1);
-    assert.equal(profile.mainLane, recentLane);
-    const open = (await f.view()).openLot!;
-    assert.equal(open.mainLane, recentLane);
-    assert.deepEqual(open.laneGames, profile.laneGames);
-    await passAuctionLot(
-        f.db,
-        f.manager,
-        f.guildId,
-        f.currentScrimId,
-        { ...(await f.revision()), lotId: target.state.openLotId! },
-        f.access
-    );
-    const unsold = (await f.view()).unsold[0]!;
-    assert.equal(unsold.mainLane, recentLane);
-    assert.deepEqual(unsold.laneGames, profile.laneGames);
+        const unsold = (await f.view()).unsold[0]!;
+        assert.equal(unsold.mainLane, expected);
+        assert.deepEqual(auctionPosition(unsold), auctionPosition(open));
+        assert.deepEqual(unsold.laneGames, profile.laneGames);
+    }
 });
 
 test('활성 시즌이 바뀌어도 경매에 고정한 시즌의 참고 전적을 읽는다', async (t) => {

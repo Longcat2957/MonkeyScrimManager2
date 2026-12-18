@@ -111,20 +111,18 @@ export type AuctionLanes = {
 
 export type AuctionPlayer = FormationPlayer & AuctionLanes;
 
-// 주력 위치와 MMR을 한 쌍으로 고른다. 전 포지션 선택은 첫 희망이 없는 신청이다.
+// 경매에서는 주력 위치와 해당 MMR만 표시한다. 희망 포지션은 실출전 기록으로 쓰지 않는다.
 export function auctionPosition(player: AuctionPlayer) {
-    const { mainLane, positions } = player;
-    const anyLane = positions.length === LANES.length;
-    const lane = mainLane ?? (player.laneGames && !anyLane ? positions[0] : null);
+    const lane = player.mainLane;
     if (!lane) {
         return {
             lane: null,
-            label: player.laneGames && anyLane ? '포지션 무관' : '포지션 미확인',
+            label: player.laneGames ? '포지션 기록 없음' : '포지션 미확인',
             mmr: null
         };
     }
     const name = POSITIONS.find((position) => position.key === lane)!.text;
-    return { lane, label: `${mainLane ? '주력' : '희망'} ${name}`, mmr: player.mmr[lane] };
+    return { lane, label: `주력 ${name}`, mmr: player.mmr[lane] };
 }
 
 // 팀원이 들어온 경로다. 0점 낙찰(auction, price 0)과 가격 없는 수동 배치(manual)를 구분한다.

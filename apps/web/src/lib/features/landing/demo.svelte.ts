@@ -103,7 +103,13 @@ export class DemoScrim {
     readonly scrimId = 'demo-scrim';
 
     get #visitor(): DemoMember {
-        return { id: VISITOR_ID, name: VISITOR_NAME, positions: this.positions, mmr: {}, record: [0, 0] };
+        return {
+            id: VISITOR_ID,
+            name: VISITOR_NAME,
+            positions: this.positions,
+            mmr: {},
+            record: [0, 0, null]
+        };
     }
 
     get members(): DemoMember[] {
@@ -166,6 +172,7 @@ export class DemoScrim {
         const state = this.auction;
         const player = (id: string) => formationPlayer(this.member(id));
         const open = state.open ? this.member(state.open) : null;
+        const openLot = open ? formationPlayer(open) : null;
         return {
             status: state.status,
             canRevert: Boolean(this.#previous),
@@ -185,7 +192,7 @@ export class DemoScrim {
                 };
             }),
             players: this.members.map(formationPlayer),
-            openLot: open ? formationPlayer(open) : null,
+            openLot,
             openLotId: state.open,
             openPriceHistory: null,
             queue: state.queue
@@ -193,24 +200,25 @@ export class DemoScrim {
                 .toSorted((a, b) => a.displayName.localeCompare(b.displayName, 'ko')),
             unsold: state.unsold.map(player),
             history: state.history,
-            openProfile: open
-                ? {
-                      summary:
-                          open.record[0] + open.record[1]
-                              ? {
-                                    games: open.record[0] + open.record[1],
-                                    wins: open.record[0],
-                                    losses: open.record[1]
-                                }
-                              : null,
-                      mainLane: null,
-                      championRecords: [],
-                      laneGames: null,
-                      preferredChampions: [],
-                      recentGames: [],
-                      riot: null
-                  }
-                : null
+            openProfile:
+                open && openLot
+                    ? {
+                          summary:
+                              open.record[0] + open.record[1]
+                                  ? {
+                                        games: open.record[0] + open.record[1],
+                                        wins: open.record[0],
+                                        losses: open.record[1]
+                                    }
+                                  : null,
+                          mainLane: openLot.mainLane,
+                          championRecords: [],
+                          laneGames: openLot.laneGames,
+                          preferredChampions: [],
+                          recentGames: [],
+                          riot: null
+                      }
+                    : null
         };
     }
 

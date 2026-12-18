@@ -35,16 +35,18 @@ export function registrationPrompt(message: string, button: ButtonBuilder) {
 }
 
 export function positionMenu(id: string, positions: readonly BotPosition[]) {
+    // 다시 열 때 미리 선택된 라인이 저장한 희망 순서대로 보이게 한다.
+    const choices = new Set([...positions, ...(Object.keys(POSITIONS) as BotPosition[])]);
     return new StringSelectMenuBuilder()
         .setCustomId(id)
         .setPlaceholder('희망 포지션 선택')
         .setMinValues(1)
         .setMaxValues(5)
         .addOptions(
-            Object.entries(POSITIONS).map(([value, title]) => ({
-                label: title,
+            Array.from(choices, (value) => ({
+                label: POSITIONS[value],
                 value,
-                default: positions.includes(value as BotPosition)
+                default: positions.includes(value)
             }))
         );
 }
@@ -79,7 +81,9 @@ export function registrationModal(
     return modal.addLabelComponents(
         new LabelBuilder()
             .setLabel('희망 포지션')
-            .setDescription('여러 라인을 고를 수 있어요. 선택하지 않으면 상관없음으로 신청해요.')
+            .setDescription(
+                '선택한 라인 중 첫 번째가 주 포지션, 나머지는 부 포지션이에요. 비워 두거나 모두 고르면 상관없음이에요.'
+            )
             .setStringSelectMenuComponent(
                 positionMenu('positions', positions.length === 5 ? [] : positions)
                     .setPlaceholder('상관없음')

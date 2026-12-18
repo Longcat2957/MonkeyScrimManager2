@@ -686,7 +686,6 @@ for (const width of [1440, 390]) {
             const browser = await chromium.launch();
             t.after(() => browser.close());
             const f = await createHttpMatchResultFixture(t);
-            assertAction(await f.record(), 200);
             const auction = await prepareHttpAuctionFixture(f);
             for (const [index, person] of auction.people.entries()) {
                 await f.db
@@ -714,6 +713,17 @@ for (const width of [1440, 390]) {
             page.setDefaultTimeout(8000);
             await page.goto(f.url + auction.path, { waitUntil: 'networkidle' });
             const setup = page.getByRole('region', { name: '팀 설정' });
+            await setup.getByText('포지션 기록 없음', { exact: true }).first().waitFor();
+            assert.equal(await setup.getByText('포지션 기록 없음', { exact: true }).count(), 2);
+            const candidates = page.getByRole('region', { name: '팀장 후보' });
+            assert.equal(await candidates.getByText('포지션 기록 없음', { exact: true }).count(), 10);
+            assert.doesNotMatch(await candidates.innerText(), /희망 |MMR/);
+            assert.doesNotMatch(await setup.innerText(), /희망 |MMR/);
+            await assertNoOverflow(page, '포지션 기록 없음');
+            await capture(page, 'lanes-empty-' + width);
+
+            assertAction(await f.record(), 200);
+            await page.reload({ waitUntil: 'networkidle' });
             await setup.getByText('주력 정글', { exact: true }).waitFor();
             await page
                 .getByRole('button', { name: /주력 미드/ })

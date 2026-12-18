@@ -186,11 +186,17 @@ function emptyLaneGames(): Record<LolPosition, number> {
     return { top: 0, jungle: 0, mid: 0, bot: 0, support: 0 };
 }
 
-// 동률이면 개인 전적에서 먼저 등장한 포지션을 유지한다.
-function mostPlayed(counts: Record<LolPosition, number>, ordered: Iterable<LolPosition>) {
+// 출전 수가 같으면 승수 비교가 승률 비교와 같다. 둘 다 같을 때만 개인 전적 순서를 유지한다.
+function mostPlayed(counts: Record<LolPosition, number>, laneWins: ReadonlyMap<LolPosition, number>) {
     let main: LolPosition | null = null;
-    for (const lane of ordered) {
-        if (!main || counts[lane] > counts[main]) main = lane;
+    for (const [lane, wins] of laneWins) {
+        if (
+            !main ||
+            counts[lane] > counts[main] ||
+            (counts[lane] === counts[main] && wins > laneWins.get(main)!)
+        ) {
+            main = lane;
+        }
     }
     return main;
 }
@@ -221,7 +227,8 @@ export async function auctionPlayerLanes(
         .select({
             userId: history.userId,
             position: history.position,
-            games: count()
+            games: count(),
+            wins: sql<number>`count(*) filter (where ${history.side} = ${history.winnerSide})`.mapWith(Number)
         })
         .from(history)
         .where(isNotNull(history.position))
@@ -230,13 +237,13 @@ export async function auctionPlayerLanes(
     const byUser = Map.groupBy(rows, (row) => row.userId);
     for (const [userId, participantId] of participants) {
         const laneGames = emptyLaneGames();
-        const played: LolPosition[] = [];
+        const laneWins = new Map<LolPosition, number>();
         for (const row of byUser.get(userId) ?? []) {
             if (!row.position) continue;
             laneGames[row.position] = row.games;
-            played.push(row.position);
+            laneWins.set(row.position, row.wins);
         }
-        lanes.set(participantId, { mainLane: mostPlayed(laneGames, played), laneGames });
+        lanes.set(participantId, { mainLane: mostPlayed(laneGames, laneWins), laneGames });
     }
     return lanes;
 }
@@ -289,14 +296,14 @@ export async function auctionTargetProfile(
         .orderBy(asc(history.ordinal));
 
     const laneGames = emptyLaneGames();
-    const played = new Set<LolPosition>();
+    const laneWins = new Map<LolPosition, number>();
     const champions = new Map<string, TargetProfile['championRecords'][number]>();
     let wins = 0;
     for (const record of records) {
         const won = record.side === record.winnerSide;
         if (won) wins++;
         if (record.position) {
-            played.add(record.position);
+            laneWins.set(record.position, (laneWins.get(record.position) ?? 0) + Number(won));
             laneGames[record.position]++;
         }
         if (record.championId) {
@@ -310,7 +317,7 @@ export async function auctionTargetProfile(
             champions.set(record.championId, previous);
         }
     }
-    const mainLane = mostPlayed(laneGames, played);
+    const mainLane = mostPlayed(laneGames, laneWins);
     // 희망 포지션은 선호 목록 선택에만 사용하고 실제 출전·주력 포지션을 바꾸지 않는다.
     const preferredLane = preferredPosition ?? mainLane;
     const preferred =

@@ -50,31 +50,34 @@ export function renderRecruitment(publication: BotPublication, origin: URL) {
         );
     }
     controls.addComponents(viewRegistrationButton(publication.scrimId));
-    const navigation = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-            .setLabel('웹에서 내전 보기')
-            .setURL(publicationUrl(origin, publication))
-            .setStyle(ButtonStyle.Link)
-    );
-    if (open)
-        navigation.addComponents(
-            new ButtonBuilder()
-                .setCustomId(`manual-registration:open:${publication.scrimId}`)
-                .setLabel('운영자 · 참가자 추가')
-                .setStyle(ButtonStyle.Secondary)
+    const web = new ButtonBuilder()
+        .setLabel('웹에서 내전 보기')
+        .setURL(publicationUrl(origin, publication))
+        .setStyle(ButtonStyle.Link);
+    const rows = [controls];
+    if (open) {
+        rows.push(
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+                web,
+                new ButtonBuilder()
+                    .setCustomId(`manual-registration:open:${publication.scrimId}`)
+                    .setLabel('운영자 · 참가자 추가')
+                    .setStyle(ButtonStyle.Secondary)
+            )
         );
+    } else controls.addComponents(web);
     const summary =
         `${heading} · 선발 ${data.selected}/${data.teamCount * 5} · 대기 ${data.standby}명` +
         (open ? '' : ' · 모집 마감으로 대기자 자동 이동 종료');
     return {
         flags: MessageFlags.IsComponentsV2 as const,
         components: [
-            card(summary).setAccentColor(colors[data.status]),
-            controls,
-            card(`### 선발\n${roster(selected)}`, `### 대기 · 신청순\n${roster(standby)}`).setAccentColor(
-                colors[data.status]
-            ),
-            navigation
+            card(
+                summary,
+                `### 선발\n${roster(selected)}`,
+                `### 대기 · 신청순\n${roster(standby)}`
+            ).setAccentColor(colors[data.status]),
+            ...rows
         ],
         allowedMentions: { parse: [] as never[] }
     };

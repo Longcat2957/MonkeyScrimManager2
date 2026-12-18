@@ -196,16 +196,16 @@ function positionField(modal: ModalBuilder) {
     const field = modal.toJSON().components.at(-1);
     assert.ok(field?.type === ComponentType.Label && field.component.type === ComponentType.StringSelect);
     assert.equal(field.label, '희망 포지션');
+    assert.match(field.description!, /첫 번째가 주 포지션.*나머지는 부 포지션.*비워 두거나 모두.*상관없음/);
     const menu = field.component;
     assert.equal(menu.custom_id, 'positions');
     assert.equal(menu.placeholder, '상관없음');
     assert.equal(menu.required, false);
     assert.equal(menu.min_values, 0);
     assert.equal(menu.max_values, 5);
-    assert.deepEqual(
-        menu.options.map((option) => option.value),
-        ['top', 'jungle', 'mid', 'bot', 'support']
-    );
+    const values = menu.options.map((option) => option.value);
+    assert.equal(values.length, 5);
+    assert.deepEqual(new Set(values), new Set(['top', 'jungle', 'mid', 'bot', 'support']));
     return menu.options.filter((option) => option.default).map((option) => option.value);
 }
 
@@ -264,7 +264,7 @@ test('마감된 신청은 상태를 보여 주고 수정 조작은 제공하지 
     assert.match(JSON.stringify(result), /마감/);
 });
 
-test('계정이 25개를 넘어도 페이지별로 모두 선택할 수 있다', async () => {
+test('내 신청은 선택 메뉴 아래에 계정 이동과 저장·취소 버튼을 모아 둔다', async () => {
     const forms = new RegistrationForms();
     const form = forms.create(
         USER,
@@ -279,12 +279,21 @@ test('계정이 25개를 넘어도 페이지별로 모두 선택할 수 있다',
         })
     );
     let json = renderForm(form).components.map((component) => component.toJSON());
-    const accountRow = json[1] as { components: { options: unknown[]; custom_id: string }[] };
+    assert.deepEqual(
+        json.slice(1).map((row) => row.components.map((item) => item.type)),
+        [
+            [ComponentType.StringSelect],
+            [ComponentType.StringSelect],
+            [ComponentType.Button, ComponentType.Button],
+            [ComponentType.Button, ComponentType.Button]
+        ]
+    );
+    const accountRow = json[2] as { components: { options: unknown[]; custom_id: string }[] };
     assert.equal(accountRow.components[0]!.options.length, 25);
     assert.ok(accountRow.components[0]!.custom_id.length <= 100);
     await handleRegistration(interaction(`form:${form.id}:next`).value, {} as BotApi, forms);
     json = renderForm(form).components.map((component) => component.toJSON());
-    const last = json[1] as { components: { options: unknown[] }[] };
+    const last = json[2] as { components: { options: unknown[] }[] };
     assert.equal(last.components[0]!.options.length, 3);
     assert.equal(parseFormId(`form:${form.id}:next`)?.id, form.id);
 });
@@ -396,14 +405,14 @@ test('빈 값·형식 오류·과거·예정 시작 이하·일정 변경은 저
             }
         } as unknown as BotApi;
         const forms = new RegistrationForms();
-        const submitted = submission(await openApplication(api, forms, true), ['mid'], inputTime);
+        const submitted = submission(await openApplication(api, forms, true), ['mid', 'top'], inputTime);
         await submitRegistrationModal(submitted.value, api, forms);
         assert.equal(saves, scheduled === new Date(shown).toISOString() ? 0 : 1);
         if (scheduled && inputTime) {
             const retry = interaction(buttonId(submitted.replies, 'apply'));
             await handleRegistration(retry.value, api, forms);
             const retryModal = modalFrom(retry.replies);
-            assert.deepEqual(positionField(retryModal), ['mid']);
+            assert.deepEqual(positionField(retryModal), ['mid', 'top']);
             const modal = retryModal.toJSON();
             const field = modal.components[0]!;
             assert.ok(field.type === ComponentType.Label && field.component.type === ComponentType.TextInput);
@@ -587,10 +596,10 @@ test('마감된 대기자는 합류 시각 자동 이동 종료와 재개 시 �
     assert.equal(reply.components.length, 1);
 });
 
-test('일반 참가와 늦은 합류의 기본값·복수 선택·대표 계정 자동 사용 규칙이 같다', async () => {
+test('일반 참가와 늦은 합류는 주·부 포지션 순서를 유지하고 비우거나 전부 고르면 무관으로 저장한다', async () => {
     const all = ['top', 'jungle', 'mid', 'bot', 'support'];
     for (const standby of [false, true]) {
-        for (const chosen of [[], ['jungle', 'support'], all.toReversed()]) {
+        for (const chosen of [[], ['support', 'jungle', 'top'], all.toReversed()]) {
             const context = registrationContext();
             context.accounts.unshift({ id: 'other', label: 'Other#KR1', isPrimary: false });
             const calls: BotRegistrationInput[] = [];
@@ -616,7 +625,8 @@ test('일반 참가와 늦은 합류의 기본값·복수 선택·대표 계정 
             await submitRegistrationModal(submit.value, api, forms);
             assert.equal(calls.length, 1);
             assert.equal(calls[0]!.action, standby ? 'standby' : 'create');
-            assert.deepEqual(calls[0]!.positions, chosen.length === 2 ? chosen : all);
+            assert.deepEqual(calls[0]!.positions, chosen.length === 0 || chosen.length === 5 ? all : chosen);
+            if (chosen.length === 3) assert.match(JSON.stringify(submit.replies), /서포터 \/ 정글 \/ 탑/);
             assert.equal(calls[0]!.riotAccountId, ACCOUNT);
             assert.doesNotMatch(JSON.stringify(submit.replies), /계정|account|#KR1/);
         }

@@ -185,6 +185,11 @@ export function renderForm(form: RegistrationForm) {
         );
         return message;
     }
+    components.push(
+        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+            positionMenu(customId('positions'), form.positions)
+        )
+    );
     if (form.context.accounts.length) {
         const accounts = form.context.accounts.slice(form.accountPage * 24, form.accountPage * 24 + 24);
         components.push(
@@ -222,11 +227,6 @@ export function renderForm(form: RegistrationForm) {
                 )
             );
     }
-    components.push(
-        new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-            positionMenu(customId('positions'), form.positions)
-        )
-    );
     const actions = new ActionRowBuilder<ButtonBuilder>();
     actions.addComponents(
         new ButtonBuilder()

@@ -46,14 +46,22 @@ test('모집 공지는 저장된 한국 자정 이후의 시각을 표시하고 
     }
 });
 
-test('선발 만석은 수동 대기를 안내하고 모집 마감 후에는 내 신청과 웹 링크만 남긴다', () => {
+test('모집 글 하단에 버튼을 모으고 마감 후에는 내 신청과 웹 링크만 한 줄에 남긴다', () => {
     const job = publication();
     job.data.selected = 10;
     const actions = ['registration', 'registration-standby', 'registration-view', 'manual-registration:open'];
     for (const closed of [false, true]) {
         job.data.status = closed ? 'preparing' : 'recruit';
         const value = renderRecruitment(job, origin);
-        const parts = messageComponents(value.components.map((component) => component.toJSON()));
+        const [body, ...rows] = value.components.map((component) => component.toJSON());
+        assert.equal(body?.type, ComponentType.Container);
+        assert.match(JSON.stringify(body), /### 선발.*### 대기 · 신청순/);
+        assert.ok(rows.every((row) => row.type === ComponentType.ActionRow));
+        assert.deepEqual(
+            rows.map((row) => row.components.length),
+            closed ? [2] : [3, 2]
+        );
+        const parts = messageComponents([body, ...rows]);
         const buttons = parts.filter((part) => part.type === ComponentType.Button);
         const links = buttons.filter((button) => button.url);
         assert.equal(links.length, 1);
@@ -70,10 +78,6 @@ test('선발 만석은 수동 대기를 안내하고 모집 마감 후에는 내
                 .sort()
         );
         assert.ok(controls.every((button) => !button.disabled));
-        assert.ok(
-            parts.findIndex((part) => part.label === '내 신청') <
-                parts.findIndex((part) => part.content?.includes('### 선발'))
-        );
         if (closed) {
             assert.match(JSON.stringify(value), /자동 이동 종료/);
         } else {
@@ -130,6 +134,10 @@ test('모든 게시·DM 웹 링크는 목적지를 밝히고 참가 버튼은 Di
     ] as const;
     for (const [message, pathname] of messages) {
         const components = messageComponents(message.components.map((component) => component.toJSON()));
+        assert.ok(
+            components.findIndex((part) => part.type === ComponentType.Button) >
+                components.findLastIndex((part) => part.type === ComponentType.TextDisplay)
+        );
         const links = components.filter((component) => component.url);
         assert.ok(links.length);
         for (const link of links) {
@@ -239,10 +247,7 @@ test('최대 인원과 긴 이름에도 Discord 글·버튼 길이 제한을 만
     assert.ok(parts.reduce((sum, part) => sum + (part.content?.length ?? 0), 0) <= 4000);
     assert.ok(parts.length <= 40);
     assert.match(JSON.stringify(json), /`01\.`/);
-    const controls = json[1] as { components: { custom_id?: string }[] };
-    assert.ok(
-        controls.components.every((component) => !component.custom_id || component.custom_id.length <= 100)
-    );
+    assert.ok(parts.every((part) => !part.custom_id || part.custom_id.length <= 100));
 });
 
 test('엔트리는 확정 팀원과 실제 저장된 포지션만 표시한다', () => {
