@@ -4,8 +4,8 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import RollingNumber from '#lib/components/common/RollingNumber.svelte';
     import TextField from '#lib/components/common/TextField.svelte';
-    import { POSITIONS } from '#lib/features/labels.ts';
-    import { bestMmr, formatMmr, TEAM_SIZE, type AuctionTeamView } from '#lib/features/scrims/formation.ts';
+    import AuctionPlayerPosition from './AuctionPlayerPosition.svelte';
+    import { TEAM_SIZE, type AuctionTeamView } from '#lib/features/scrims/formation.ts';
     import type { AuctionScene } from '#lib/features/scrims/auction-motion.ts';
     import type { DragState } from './drag.svelte.ts';
 
@@ -56,8 +56,6 @@
               : ''
     );
     const captain = $derived(team.members.find((member) => member.via === 'captain')?.player ?? null);
-    const laneText = (key: string | undefined) =>
-        POSITIONS.find((position) => position.key === key)?.text ?? '포지션 미정';
 
     // 첫 명단은 그대로 두고, 이후 새로 낙찰·배치된 행만 한 번 강조한다.
     let mounted = $state(false);
@@ -251,11 +249,7 @@
                 <span class="flex min-w-0 flex-1 flex-col">
                     <span class="truncate text-sm font-semibold">{member.player.displayName}</span>
                     {#if marked}<span class="sr-only">방금 영입</span>{/if}
-                    <span class="truncate text-xs text-muted tabular-nums"
-                        >{laneText(member.player.positions[0])} · MMR {formatMmr(
-                            bestMmr(member.player)
-                        )}</span
-                    >
+                    <AuctionPlayerPosition player={member.player} />
                 </span>
                 <span
                     class={[

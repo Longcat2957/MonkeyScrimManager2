@@ -2,16 +2,10 @@
     import { tick, untrack, type Snippet } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
-    import PositionIcon from '#lib/components/common/PositionIcon.svelte';
+    import AuctionPlayerPosition from './AuctionPlayerPosition.svelte';
     import TextField from '#lib/components/common/TextField.svelte';
     import { toast } from '#lib/ui/toast.ts';
-    import { POSITIONS } from '#lib/features/labels.ts';
-    import {
-        bestMmr,
-        formatMmr,
-        type AuctionTeamView,
-        type FormationPlayer
-    } from '#lib/features/scrims/formation.ts';
+    import { type AuctionTeamView, type AuctionPlayer } from '#lib/features/scrims/formation.ts';
     import { postAction } from '#lib/ui/actions.ts';
     import { confirm } from '#lib/ui/confirm.ts';
     import type { CaptainRecord } from '#lib/features/stats/captain-records.ts';
@@ -22,7 +16,7 @@
     type Props = {
         contextKey: string;
         teams: AuctionTeamView[];
-        players: FormationPlayer[];
+        players: AuctionPlayer[];
         captainRecords?: Record<string, CaptainRecord>;
         editable: boolean;
         refreshAction?: Snippet;
@@ -102,7 +96,6 @@
             ? players.filter((player) => player.displayName.toLocaleLowerCase('ko-KR').includes(keyword))
             : players;
     });
-    const laneText = (key: string) => POSITIONS.find((position) => position.key === key)?.text ?? key;
     const playerOf = (id: string | null) => players.find((player) => player.participantId === id) ?? null;
 
     // 누르는 순서대로 비어 있는 첫 팀의 팀장이 되고, 다시 누르면 해제된다.
@@ -263,27 +256,15 @@
                                     <span class="block truncate text-sm font-semibold"
                                         >{player.displayName}</span
                                     >
-                                    <span class="block truncate text-xs text-muted tabular-nums"
-                                        >희망 · {player.positions.map(laneText).join(' · ')} · MMR {formatMmr(
-                                            bestMmr(player)
-                                        )}</span
-                                    >
+                                    <AuctionPlayerPosition {player} />
                                 </span>
-                                <span class="grid justify-items-end">
-                                    {#if player.positions[0]}<PositionIcon
-                                            position={player.positions[0]}
-                                            size="sm"
-                                        />{/if}
-                                    <span
-                                        class={[
-                                            'rounded-small text-xs font-semibold',
-                                            order >= 0
-                                                ? 'bg-nexus px-1.5 py-0.5 text-nexus-ink'
-                                                : 'text-muted'
-                                        ]}
-                                    >
-                                        {order >= 0 ? `${teams[order]?.name} 팀장` : '후보'}
-                                    </span>
+                                <span
+                                    class={[
+                                        'rounded-small text-xs font-semibold',
+                                        order >= 0 ? 'bg-nexus px-1.5 py-0.5 text-nexus-ink' : 'text-muted'
+                                    ]}
+                                >
+                                    {order >= 0 ? `${teams[order]?.name} 팀장` : '후보'}
                                 </span>
                             </button>
                         </li>
@@ -333,9 +314,7 @@
                                 <PlayerFace name={captain.displayName} imageUrl={captain.iconUrl} size="sm" />
                                 <div class="min-w-0">
                                     <p class="truncate text-sm font-semibold">{captain.displayName}</p>
-                                    <p class="truncate text-xs text-muted">
-                                        희망 · {captain.positions.map(laneText).join(' · ')}
-                                    </p>
+                                    <AuctionPlayerPosition player={captain} />
                                 </div>
                             </div>
                             <TeamCaptainRecord

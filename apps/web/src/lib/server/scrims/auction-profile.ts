@@ -1,6 +1,6 @@
-import { and, asc, eq, isNotNull, isNull, ne } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNotNull, isNull, min, ne, sql } from 'drizzle-orm';
 import {
-    LANES,
+    type AuctionLanes,
     type AuctionRiotProfile,
     type ChampionRef,
     type TargetProfile
@@ -132,6 +132,115 @@ async function publicRiotProfile(
     return rank || recent || row.job ? { rank, recent, pending: row.job !== null } : null;
 }
 
+// 후보 상세와 나머지 참가자의 집계가 같은 채택 ROFL·출전자·기록 순서를 사용한다.
+function auctionGames(tx: Transaction, guildId: string, seasonId: string, userIds: string[]) {
+    return tx
+        .select({
+            userId: scrimParticipants.userId,
+            gameId: games.id,
+            playedAt: games.startedAt,
+            position: gameParticipants.position,
+            side: gameParticipants.side,
+            winnerSide: games.winnerSide,
+            metadataId: gameParticipants.roflMetadataId,
+            participantIndex: gameParticipants.roflParticipantIndex,
+            ordinal: sql<number>`row_number() over (order by ${sql.join(gameHistoryOrder, sql`, `)})`.as(
+                'ordinal'
+            )
+        })
+        .from(gameParticipants)
+        .innerJoin(
+            games,
+            and(
+                eq(games.id, gameParticipants.gameId),
+                eq(games.scrimId, gameParticipants.scrimId),
+                eq(games.roflMetadataId, gameParticipants.roflMetadataId)
+            )
+        )
+        .innerJoin(
+            scrimParticipants,
+            and(
+                eq(scrimParticipants.id, gameParticipants.scrimParticipantId),
+                eq(scrimParticipants.scrimId, gameParticipants.scrimId)
+            )
+        )
+        .innerJoin(scrims, eq(scrims.id, games.scrimId))
+        .innerJoin(matches, and(eq(matches.id, games.matchId), eq(matches.scrimId, scrims.id)))
+        .leftJoin(scrimBracketNodes, eq(scrimBracketNodes.matchId, games.matchId))
+        .leftJoin(scrimRounds, eq(scrimRounds.id, scrimBracketNodes.roundId))
+        .where(
+            and(
+                eq(scrims.guildId, guildId),
+                eq(scrims.mmrSeasonId, seasonId),
+                inArray(scrimParticipants.userId, userIds),
+                ne(scrims.status, 'cancelled'),
+                ne(matches.status, 'cancelled'),
+                eq(games.status, 'completed'),
+                isNotNull(games.winnerSide)
+            )
+        )
+        .as('auction_games');
+}
+
+function emptyLaneGames(): Record<LolPosition, number> {
+    return { top: 0, jungle: 0, mid: 0, bot: 0, support: 0 };
+}
+
+// 동률이면 개인 전적에서 먼저 등장한 포지션을 유지한다.
+function mostPlayed(counts: Record<LolPosition, number>, ordered: Iterable<LolPosition>) {
+    let main: LolPosition | null = null;
+    for (const lane of ordered) {
+        if (!main || counts[lane] > counts[main]) main = lane;
+    }
+    return main;
+}
+
+/** 현재 후보의 상세 집계는 그대로 쓰고 나머지는 사용자별 최대 다섯 행만 받는다. */
+export async function auctionPlayerLanes(
+    tx: Transaction,
+    guildId: string,
+    seasonId: string | null,
+    players: { participantId: string; userId: string | null }[],
+    openId: string | undefined,
+    profile: TargetProfile | null
+) {
+    const lanes = new Map<string, AuctionLanes>();
+    if (!seasonId) return lanes;
+    const participants = new Map<string, string>();
+    for (const { participantId, userId } of players) {
+        if (!userId) continue;
+        if (participantId === openId && profile) {
+            lanes.set(participantId, { mainLane: profile.mainLane, laneGames: profile.laneGames });
+        } else {
+            participants.set(userId, participantId);
+        }
+    }
+    if (!participants.size) return lanes;
+    const history = auctionGames(tx, guildId, seasonId, [...participants.keys()]);
+    const rows = await tx
+        .select({
+            userId: history.userId,
+            position: history.position,
+            games: count()
+        })
+        .from(history)
+        .where(isNotNull(history.position))
+        .groupBy(history.userId, history.position)
+        .orderBy(asc(min(history.ordinal)));
+    const byUser = Map.groupBy(rows, (row) => row.userId);
+    for (const [userId, participantId] of participants) {
+        const laneGames = emptyLaneGames();
+        const played: LolPosition[] = [];
+        for (const row of byUser.get(userId) ?? []) {
+            if (!row.position) continue;
+            laneGames[row.position] = row.games;
+            played.push(row.position);
+        }
+        lanes.set(participantId, { mainLane: mostPlayed(laneGames, played), laneGames });
+    }
+    return lanes;
+}
+
 /** 현재 계정 소유자가 아니라 해당 시즌의 실제 출전자에게 귀속된 경매 참고 전적을 읽는다. */
 export async function auctionTargetProfile(
     tx: Transaction,
@@ -159,62 +268,37 @@ export async function auctionTargetProfile(
             riot
         };
     }
+    const history = auctionGames(tx, guildId, seasonId, [userId]);
     const records = await tx
         .select({
-            gameId: games.id,
-            playedAt: games.startedAt,
-            position: gameParticipants.position,
-            side: gameParticipants.side,
-            winnerSide: games.winnerSide,
+            gameId: history.gameId,
+            playedAt: history.playedAt,
+            position: history.position,
+            side: history.side,
+            winnerSide: history.winnerSide,
             championId: roflParticipantDataV1.champion
         })
-        .from(gameParticipants)
-        .innerJoin(
-            games,
-            and(
-                eq(games.id, gameParticipants.gameId),
-                eq(games.scrimId, gameParticipants.scrimId),
-                eq(games.roflMetadataId, gameParticipants.roflMetadataId)
-            )
-        )
-        .innerJoin(
-            scrimParticipants,
-            and(
-                eq(scrimParticipants.id, gameParticipants.scrimParticipantId),
-                eq(scrimParticipants.scrimId, gameParticipants.scrimId)
-            )
-        )
-        .innerJoin(scrims, eq(scrims.id, games.scrimId))
-        .innerJoin(matches, and(eq(matches.id, games.matchId), eq(matches.scrimId, scrims.id)))
-        .leftJoin(scrimBracketNodes, eq(scrimBracketNodes.matchId, games.matchId))
-        .leftJoin(scrimRounds, eq(scrimRounds.id, scrimBracketNodes.roundId))
+        .from(history)
         .leftJoin(
             roflParticipantDataV1,
             and(
-                eq(roflParticipantDataV1.roflMetadataId, gameParticipants.roflMetadataId),
-                eq(roflParticipantDataV1.participantIndex, gameParticipants.roflParticipantIndex)
+                eq(roflParticipantDataV1.roflMetadataId, history.metadataId),
+                eq(roflParticipantDataV1.participantIndex, history.participantIndex)
             )
         )
-        .where(
-            and(
-                eq(scrims.guildId, guildId),
-                eq(scrims.mmrSeasonId, seasonId),
-                eq(scrimParticipants.userId, userId),
-                ne(scrims.status, 'cancelled'),
-                ne(matches.status, 'cancelled'),
-                eq(games.status, 'completed'),
-                isNotNull(games.winnerSide)
-            )
-        )
-        .orderBy(...gameHistoryOrder);
+        .orderBy(asc(history.ordinal));
 
-    const laneGames = Object.fromEntries(LANES.map((lane) => [lane, 0])) as Record<LolPosition, number>;
+    const laneGames = emptyLaneGames();
+    const played = new Set<LolPosition>();
     const champions = new Map<string, TargetProfile['championRecords'][number]>();
     let wins = 0;
     for (const record of records) {
         const won = record.side === record.winnerSide;
         if (won) wins++;
-        if (record.position) laneGames[record.position]++;
+        if (record.position) {
+            played.add(record.position);
+            laneGames[record.position]++;
+        }
         if (record.championId) {
             const previous = champions.get(record.championId) ?? {
                 champion: champion(record.championId),
@@ -226,9 +310,7 @@ export async function auctionTargetProfile(
             champions.set(record.championId, previous);
         }
     }
-    const playedLanes = [...new Set(records.flatMap((record) => (record.position ? [record.position] : [])))];
-    // 기존 개인 전적처럼 출전 수 동률이면 정렬된 기록에 먼저 나온 포지션을 유지한다.
-    const mainLane = playedLanes.sort((left, right) => laneGames[right] - laneGames[left])[0] ?? null;
+    const mainLane = mostPlayed(laneGames, played);
     // 희망 포지션은 선호 목록 선택에만 사용하고 실제 출전·주력 포지션을 바꾸지 않는다.
     const preferredLane = preferredPosition ?? mainLane;
     const preferred =

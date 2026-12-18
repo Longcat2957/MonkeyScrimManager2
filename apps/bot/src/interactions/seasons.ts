@@ -11,6 +11,7 @@ import {
 } from 'discord.js';
 import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction } from 'discord.js';
 import type { BotSeasonSnapshot } from '../../../../shared/bot-api.js';
+import { withProgress } from './progress.js';
 import { BotApiError, type BotApi } from '../api/client.js';
 import { card, CARD_COLORS, label, notice } from '../messages/shared.js';
 
@@ -146,6 +147,21 @@ function confirmation(panel: SeasonPanel) {
     };
 }
 
+function checkSeasonResult(panel: SeasonPanel) {
+    const reply = notice('시즌 전환 결과를 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.');
+    return {
+        ...reply,
+        components: [
+            ...reply.components,
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+                button(panel, 'confirm', '전환 결과 확인', ButtonStyle.Primary).setCustomId(
+                    `${actionId(panel, 'confirm')}:${panel.version}`
+                )
+            )
+        ]
+    };
+}
+
 function completed(panel: SeasonPanel) {
     return {
         ...notice('시즌 전환 완료'),
@@ -213,53 +229,74 @@ export async function handleSeasonButton(interaction: ButtonInteraction, api: Bo
         await interaction.showModal(seasonNameModal(panel));
         return;
     }
-    await interaction.deferUpdate();
-    if (panel.result) {
-        await interaction.editReply(completed(panel));
-        return;
-    }
-    if (panel.busy) return;
-    if (action === 'previous' || action === 'next' || action === 'back') {
-        if (panel.requestId) {
-            await interaction.editReply(expired());
-            return;
-        }
-        panel.page =
-            action === 'previous'
-                ? Math.max(0, panel.page - 1)
-                : action === 'next'
-                  ? Math.min(
-                        Math.max(0, Math.ceil(panel.snapshot.completed.length / PAGE_SIZE) - 1),
-                        panel.page + 1
-                    )
-                  : panel.page;
-        if (action === 'back') {
-            panel.name = '';
-            panel.version++;
-        }
-        await interaction.editReply(renderSeasonPanel(panel));
-        return;
-    }
-    if (
-        action !== 'confirm' ||
-        !panel.name ||
-        Number(match[3]) !== panel.version ||
-        !panel.snapshot.current
-    ) {
-        await interaction.editReply(expired());
+    if (panel.busy) {
+        await interaction.reply({
+            ...notice('이전 시즌 요청을 처리하고 있어요.'),
+            flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral
+        });
         return;
     }
     panel.busy = true;
-    // 응답이 유실돼 같은 확인이 다시 도착해도 최초 확인 요청의 키를 유지한다.
-    panel.requestId ??= interaction.id;
     try {
-        const result = await api.rotateSeason(panel.guildId, {
-            actorId: panel.actorId,
-            interactionId: panel.requestId,
-            expectedCurrentSeasonId: panel.snapshot.current.id,
-            name: panel.name,
-            confirm: true
-        });
+        await interaction.deferUpdate();
+        if (panel.result) {
+            await interaction.editReply(completed(panel));
+            return;
+        }
+        if (action === 'previous' || action === 'next' || action === 'back') {
+            if (panel.requestId) {
+                await interaction.editReply(checkSeasonResult(panel));
+                return;
+            }
+            panel.page =
+                action === 'previous'
+                    ? Math.max(0, panel.page - 1)
+                    : action === 'next'
+                      ? Math.min(
+                            Math.max(0, Math.ceil(panel.snapshot.completed.length / PAGE_SIZE) - 1),
+                            panel.page + 1
+                        )
+                      : panel.page;
+            if (action === 'back') {
+                panel.name = '';
+                panel.version++;
+            }
+            await interaction.editReply(renderSeasonPanel(panel));
+            return;
+        }
+        if (
+            action !== 'confirm' ||
+            !panel.name ||
+            Number(match[3]) !== panel.version ||
+            !panel.snapshot.current
+        ) {
+            await interaction.editReply(expired());
+            return;
+        }
+        await confirmSeason(interaction, api, panel, panel.snapshot.current.id);
+    } finally {
+        panel.busy = false;
+    }
+}
+
+async function confirmSeason(
+    interaction: ButtonInteraction,
+    api: BotApi,
+    panel: SeasonPanel,
+    seasonId: string
+) {
+    // 응답이 유실돼 같은 확인이 다시 도착해도 최초 확인 요청의 키를 유지한다.
+    const requestId = (panel.requestId ??= interaction.id);
+    try {
+        const result = await withProgress(interaction, '시즌 전환을 처리하고 있어요.', () =>
+            api.rotateSeason(panel.guildId, {
+                actorId: panel.actorId,
+                interactionId: requestId,
+                expectedCurrentSeasonId: seasonId,
+                name: panel.name,
+                confirm: true
+            })
+        );
         if (!result.current)
             throw new BotApiError(
                 502,
@@ -267,8 +304,18 @@ export async function handleSeasonButton(interaction: ButtonInteraction, api: Bo
                 '시즌 전환 결과를 확인할 수 없어요. /시즌으로 다시 열어 주세요.'
             );
         panel.result = result;
-        await interaction.editReply(completed(panel));
-    } finally {
-        panel.busy = false;
+    } catch (error) {
+        if (error instanceof BotApiError && error.status < 500 && error.status !== 429) {
+            panel.version++;
+            panel.name = '';
+            panel.requestId = null;
+            await interaction.editReply(
+                notice(`${error.message}\n/시즌에서 최신 시즌과 권한을 확인해 주세요.`)
+            );
+        } else {
+            await interaction.editReply(checkSeasonResult(panel));
+        }
+        return;
     }
+    await interaction.editReply(completed(panel));
 }

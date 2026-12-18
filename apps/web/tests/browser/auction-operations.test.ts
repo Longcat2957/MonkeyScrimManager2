@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import type { Locator, Page } from 'playwright';
+import { chromium, type Locator, type Page } from 'playwright';
 import { eq } from 'drizzle-orm';
 import { createCaptainRace, FINISH_Y } from '../../src/lib/features/scrims/captain-pinball.ts';
 import type { Database } from '../../src/lib/server/db/types.ts';
@@ -11,7 +11,9 @@ import * as schema from '../../src/lib/server/db/schema.ts';
 import { createBracketDraft } from '../../src/lib/server/scrims/bracket.ts';
 import { HTTP_IDS, assertAction } from '../api/support/http.ts';
 import { prepareHttpAuctionFixture } from '../api/support/http-auction-fixtures.ts';
-import { createBrowserFixture } from './support/browser.ts';
+import { createHttpMatchResultFixture } from '../api/support/http-match-fixtures.ts';
+import { assertNoOverflow, createBrowserFixture, sessionContext } from './support/browser.ts';
+import { POSITIONS } from '../../src/lib/features/labels.ts';
 
 const captures: Record<string, unknown>[] = [];
 
@@ -675,6 +677,95 @@ test('관리자는 첫 후보 추첨과 직전 작업 취소를 키보드로 실
     assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.deepEqual(f.errors, []);
 });
+
+for (const width of [1440, 390]) {
+    test(
+        `경매 준비부터 낙찰까지 희망과 다른 실출전 라인과 MMR을 유지한다: ${width}px`,
+        { timeout: 60_000 },
+        async (t) => {
+            const browser = await chromium.launch();
+            t.after(() => browser.close());
+            const f = await createHttpMatchResultFixture(t);
+            assertAction(await f.record(), 200);
+            const auction = await prepareHttpAuctionFixture(f);
+            for (const [index, person] of auction.people.entries()) {
+                await f.db
+                    .update(schema.scrimParticipants)
+                    .set({ userId: f.identities[index]!.userId })
+                    .where(eq(schema.scrimParticipants.id, person.id));
+            }
+            await f.db.insert(schema.scrimParticipantPreferences).values(
+                auction.people.flatMap((person, index) => {
+                    // 무관 신청자와 실제 포지션이 다른 희망자를 한 명부에서 비교한다.
+                    const positions = index % 2 ? POSITIONS : [POSITIONS[(index + 1) % 5]!];
+                    return positions.map(({ key }, order) => ({
+                        scrimParticipantId: person.id,
+                        position: key,
+                        priority: order + 1
+                    }));
+                })
+            );
+            assertAction(await auction.setup(), 200);
+            const context = await browser.newContext({
+                viewport: { width, height: width === 390 ? 844 : 1000 }
+            });
+            await sessionContext(context, f, f.manager.cookie);
+            const page = await context.newPage();
+            page.setDefaultTimeout(8000);
+            await page.goto(f.url + auction.path, { waitUntil: 'networkidle' });
+            const setup = page.getByRole('region', { name: '팀 설정' });
+            await setup.getByText('주력 정글', { exact: true }).waitFor();
+            await page
+                .getByRole('button', { name: /주력 미드/ })
+                .first()
+                .waitFor();
+            await assertNoOverflow(page, '경매 준비');
+            await capture(page, 'lanes-setup-' + width);
+
+            assertAction(await auction.action('start'), 200);
+            assertAction(await auction.action('draw'), 200);
+            const [lot] = await f.db
+                .select()
+                .from(schema.auctionLots)
+                .where(eq(schema.auctionLots.status, 'open'));
+            const index = auction.people.findIndex((person) => person.id === lot!.scrimParticipantId);
+            const lane = POSITIONS[index % 5]!.text;
+            const mmr = index < 5 ? '1,516' : '1,484';
+            await page.reload({ waitUntil: 'networkidle' });
+            const card = page.getByRole('group', { name: /^현재 매물 / });
+            await card.getByText('주력 ' + lane, { exact: true }).waitFor();
+            await card.getByText(mmr, { exact: true }).waitFor();
+            await assertNoOverflow(page, '현재 후보');
+            await capture(page, 'lanes-open-' + width);
+            await page.getByRole('button', { name: '후보 목록', exact: true }).press('Enter');
+            const dialog = page.getByRole('dialog', { name: '후보 목록' });
+            await dialog
+                .getByText('주력 ' + lane, { exact: true })
+                .first()
+                .waitFor();
+            assert.equal(await dialog.getByText(/주력 /).count(), 8);
+            await capture(page, 'lanes-list-' + width);
+            await page.keyboard.press('Escape');
+            await page.getByRole('button', { name: '상세 보기', exact: true }).press('Enter');
+            await page.getByText('주력 포지션 ' + lane, { exact: true }).waitFor();
+            await capture(page, 'lanes-detail-' + width);
+
+            assertAction(
+                await auction.action('award', { lotId: lot!.id, teamId: auction.teams[0]!.id, price: '3' }),
+                200
+            );
+            await page.reload({ waitUntil: 'networkidle' });
+            const signed = page
+                .getByRole('list', { name: '1팀 팀원' })
+                .getByRole('listitem')
+                .filter({ hasText: '3P' });
+            await signed.getByText('주력 ' + lane, { exact: true }).waitFor();
+            assert.ok((await signed.innerText()).includes(mmr));
+            await assertNoOverflow(page, '낙찰');
+            await capture(page, 'lanes-sold-' + width);
+        }
+    );
+}
 
 test('공개 후보 상세는 프로필이 사라져도 낙찰가와 빈 이력을 표시한다', { timeout: 60_000 }, async (t) => {
     const f = await createBrowserFixture(t, { width: 390 });

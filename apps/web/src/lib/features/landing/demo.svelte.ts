@@ -203,7 +203,7 @@ export class DemoScrim {
                                     losses: open.record[1]
                                 }
                               : null,
-                      mainLane: open.positions[0] ?? null,
+                      mainLane: null,
                       championRecords: [],
                       laneGames: null,
                       preferredChampions: [],

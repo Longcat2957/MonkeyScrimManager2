@@ -7,6 +7,7 @@ import {
     discordPublicationJobs,
     gameParticipants,
     games,
+    guilds,
     matches,
     matchLineups,
     matchLineupPlayers,
@@ -23,7 +24,12 @@ type Job = typeof discordPublicationJobs.$inferSelect;
 
 // 게시용 조회는 업무 데이터를 변경하지 않으며 실제 저장된 출전·결과 스냅샷만 조합한다.
 export async function publicationData(tx: Transaction, scrimId: string): Promise<BotPublicationData> {
-    const [row] = await tx.select().from(scrims).where(eq(scrims.id, scrimId));
+    const [result] = await tx
+        .select({ scrim: scrims, guildName: guilds.name })
+        .from(scrims)
+        .innerJoin(guilds, eq(guilds.id, scrims.guildId))
+        .where(eq(scrims.id, scrimId));
+    const row = result?.scrim;
     if (!row) throw new DomainError('NOT_FOUND', '내전을 찾을 수 없어요');
     const people = await tx
         .select({
@@ -61,6 +67,7 @@ export async function publicationData(tx: Transaction, scrimId: string): Promise
         .orderBy(asc(scrimTeams.ordinal));
     const standby = people.filter((person) => person.status === 'standby').length;
     return {
+        guildName: result.guildName,
         title: row.title,
         status: row.status,
         scheduledAt: row.expectedStartAt?.toISOString() ?? null,

@@ -1,9 +1,7 @@
 <script lang="ts">
     import { page } from '$app/state';
     import { SERVICE_NAME } from '#lib/branding.ts';
-    import type { LolPosition } from '#lib/features/guild/types.ts';
     import FormationMethodChooser from '#lib/components/scrims/FormationMethodChooser.svelte';
-    import LaneMatrix from '#lib/components/scrims/LaneMatrix.svelte';
     import MyRegistrationBar from '#lib/components/scrims/MyRegistrationBar.svelte';
     import ParticipantBoard from '#lib/components/scrims/ParticipantBoard.svelte';
     import ScrimAdvanceButton from '#lib/components/scrims/ScrimAdvanceButton.svelte';
@@ -21,25 +19,6 @@
     const choosingMethod = $derived(
         Boolean(data.can.manage && ['recruit', 'preparing'].includes(data.scrim.status))
     );
-
-    // 선발된 선수의 1순위·부포지션 분포를 팀 수와 비교한다.
-    const laneCounts = $derived.by(() => {
-        const base = {
-            top: { primary: 0, secondary: 0 },
-            jungle: { primary: 0, secondary: 0 },
-            mid: { primary: 0, secondary: 0 },
-            bot: { primary: 0, secondary: 0 },
-            support: { primary: 0, secondary: 0 }
-        } satisfies Record<LolPosition, { primary: number; secondary: number }>;
-        for (const player of data.participants) {
-            if (player.status !== 'selected') continue;
-            player.positions.forEach((position, index) => {
-                if (index === 0) base[position].primary += 1;
-                else base[position].secondary += 1;
-            });
-        }
-        return base;
-    });
 </script>
 
 <svelte:head>
@@ -83,13 +62,12 @@
     data-scrim-board
     class={[
         'mt-3 grid min-w-0 items-start gap-x-4 gap-y-2.5',
-        (choosingMethod || showRegistration) && 'xl:grid-cols-[minmax(0,1fr)_21rem] xl:grid-rows-[auto_1fr]'
+        (choosingMethod || showRegistration) && 'xl:grid-cols-[minmax(0,1fr)_21rem]'
     ]}
 >
-    <LaneMatrix counts={laneCounts} required={data.scrim.teamCount} />
     {#if choosingMethod || showRegistration}
         <aside
-            class="grid min-w-0 gap-3 sm:grid-cols-2 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:grid-cols-1"
+            class="grid min-w-0 gap-3 sm:grid-cols-2 xl:col-start-2 xl:row-start-1 xl:grid-cols-1"
             aria-label="내전 신청 및 편성"
         >
             {#if choosingMethod}

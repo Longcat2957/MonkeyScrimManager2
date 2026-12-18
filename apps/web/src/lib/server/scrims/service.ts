@@ -109,6 +109,7 @@ async function registrations(tx: Transaction, scrimId: string) {
         .select({
             id: scrimParticipantRegistrations.id,
             participantId: scrimParticipants.id,
+            riotAccountId: scrimParticipants.riotAccountId,
             userId: scrimParticipants.userId,
             status: scrimParticipantRegistrations.status,
             availableAt: scrimParticipantRegistrations.availableAt
@@ -121,6 +122,37 @@ async function registrations(tx: Transaction, scrimId: string) {
         .where(
             and(eq(scrimParticipants.scrimId, scrimId), isNull(scrimParticipantRegistrations.withdrawnAt))
         );
+}
+
+type RegistrationSnapshot = RegistrationPreferences & {
+    id: string;
+    status: string;
+    availableAt: string | null;
+};
+
+// 내전 잠금을 얻은 뒤 본인의 신청만 비교한다. 다른 참가자의 변경은 편집을 막지 않는다.
+async function checkRegistrationSnapshot(
+    tx: Transaction,
+    mine: Awaited<ReturnType<typeof registrations>>[number],
+    expected?: RegistrationSnapshot
+) {
+    if (expected === undefined) return;
+    const preferences = await tx
+        .select({ position: scrimParticipantPreferences.position })
+        .from(scrimParticipantPreferences)
+        .where(eq(scrimParticipantPreferences.scrimParticipantId, mine.participantId))
+        .orderBy(asc(scrimParticipantPreferences.priority));
+    if (
+        !expected ||
+        expected.id !== mine.id ||
+        expected.status !== mine.status ||
+        expected.riotAccountId !== mine.riotAccountId ||
+        expected.availableAt !== (mine.availableAt?.toISOString() ?? null) ||
+        !Array.isArray(expected.positions) ||
+        expected.positions.length !== preferences.length ||
+        preferences.some(({ position }, index) => expected.positions[index] !== position)
+    )
+        throw new DomainError('CONFLICT', '신청 내용이 바뀌었어요. 내 신청을 다시 확인해 주세요.');
 }
 
 function timedStandbyInScrim(tx: Transaction, scrimId: string) {
@@ -516,13 +548,19 @@ function checkStandbySchedule(
         throw new DomainError('INVALID_INPUT', '예정 시작 시각보다 늦은 합류 시각을 입력해 주세요');
 }
 
-/** 대기로 변경해도 기존 계정·포지션·신청 순서는 보존한다. */
+/** 기존 계정과 신청 순서는 유지하고, 변경한 희망 포지션은 합류 시각과 함께 저장한다. */
 export async function setOwnStandbyInTransaction(
     tx: Transaction,
     user: Actor,
     guildId: string,
     scrimId: string,
-    input: { registrationId: string; availableAt?: string; expectedScheduledAt?: string }
+    input: {
+        registrationId: string;
+        availableAt?: string;
+        expectedScheduledAt?: string;
+        positions?: readonly LolPosition[];
+        expectedRegistration?: RegistrationSnapshot;
+    }
 ): Promise<void> {
     await lockRegistrationAccounts(tx, user, guildId, scrimId);
     const row = await lockScrim(tx, user, guildId, scrimId, false);
@@ -531,18 +569,24 @@ export async function setOwnStandbyInTransaction(
     const mine = active.find((registration) => registration.userId === user.userId);
     if (!mine || mine.id !== input.registrationId)
         throw new DomainError('CONFLICT', '신청이 변경됐어요. 내 신청을 다시 열어 주세요');
+    await checkRegistrationSnapshot(tx, mine, input.expectedRegistration);
     const availableAt = validateStandbyTime(input.availableAt);
     checkStandbySchedule(row, input.expectedScheduledAt, availableAt);
-    if (mine.status === 'standby' && mine.availableAt?.getTime() === availableAt?.getTime()) return;
+    const sameTime = mine.status === 'standby' && mine.availableAt?.getTime() === availableAt?.getTime();
+    const positions = input.positions;
+    const changePositions = positions && positions.join() !== input.expectedRegistration?.positions.join();
+    if (sameTime && !changePositions) return;
     if (
         mine.status === 'selected' &&
         active.filter((entry) => entry.status === 'standby').length >= registrationCapacity(row)
     )
         throw new DomainError('CONFLICT', '대기 정원이 찼어요', undefined, { reason: 'CAPACITY_FULL' });
-    await tx
-        .update(scrimParticipantRegistrations)
-        .set({ status: 'standby', availableAt })
-        .where(eq(scrimParticipantRegistrations.id, mine.id));
+    if (changePositions) await replacePreferences(tx, mine.participantId, positions);
+    if (!sameTime)
+        await tx
+            .update(scrimParticipantRegistrations)
+            .set({ status: 'standby', availableAt })
+            .where(eq(scrimParticipantRegistrations.id, mine.id));
     if (mine.status === 'selected') {
         await tx
             .update(scrimParticipants)
@@ -574,7 +618,8 @@ export async function updateRegistrationInTransaction(
     guildId: string,
     scrimId: string,
     next: RegistrationPreferences,
-    expectedRegistrationId?: string
+    expectedRegistrationId?: string,
+    expectedRegistration?: RegistrationSnapshot
 ): Promise<void> {
     const { participant } = await lockRegistrationAccounts(tx, user, guildId, scrimId, next.riotAccountId);
     const row = await lockScrim(tx, user, guildId, scrimId, false);
@@ -585,6 +630,7 @@ export async function updateRegistrationInTransaction(
     if (!participant || !mine) throw new DomainError('NOT_FOUND', '신청 기록을 찾을 수 없어요');
     if (expectedRegistrationId !== undefined && mine.id !== expectedRegistrationId)
         throw new DomainError('CONFLICT', '신청이 변경됐어요. 내 신청을 다시 열어 주세요');
+    await checkRegistrationSnapshot(tx, mine, expectedRegistration);
     await requireUnusedAccount(tx, row.id, next.riotAccountId, participant.id);
     await tx
         .update(scrimParticipants)
@@ -612,7 +658,8 @@ export async function withdrawRegistrationInTransaction(
     user: Actor,
     guildId: string,
     scrimId: string,
-    expectedRegistrationId?: string
+    expectedRegistrationId?: string,
+    expectedRegistration?: RegistrationSnapshot
 ): Promise<void> {
     await lockRegistrationAccounts(tx, user, guildId, scrimId);
     const row = await lockScrim(tx, user, guildId, scrimId, false);
@@ -623,6 +670,7 @@ export async function withdrawRegistrationInTransaction(
     if (!mine) throw new DomainError('NOT_FOUND', '이미 철회된 신청이에요');
     if (expectedRegistrationId !== undefined && mine.id !== expectedRegistrationId)
         throw new DomainError('CONFLICT', '신청이 변경됐어요. 내 신청을 다시 열어 주세요');
+    await checkRegistrationSnapshot(tx, mine, expectedRegistration);
     await tx
         .update(scrimParticipantRegistrations)
         .set({

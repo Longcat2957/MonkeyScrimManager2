@@ -6,6 +6,7 @@ import {
     TEAM_SIZE,
     type Assignments,
     type AuctionHistoryEntry,
+    type AuctionPlayer,
     type AuctionStatus,
     type AuctionView,
     type ChampionRef,
@@ -97,14 +98,25 @@ const PROFILE_CHAMPIONS = [
 ];
 const TIERS = ['DIAMOND', 'EMERALD', 'PLATINUM', 'GOLD'];
 
+// 신청한 포지션과 다른 출전 이력도 경매 화면에서 확인할 수 있게 한다.
+function mockAuctionPlayer(player: FormationPlayer): AuctionPlayer {
+    const h = hash(player.participantId);
+    const games = 8 + (h % 30);
+    const mainLane = LANES[h % LANES.length]!;
+    const laneGames = { top: 0, jungle: 0, mid: 0, bot: 0, support: 0 };
+    laneGames[mainLane] = Math.round(games * 0.6);
+    laneGames[LANES[(h + 1) % LANES.length]!] = games - laneGames[mainLane];
+    return { ...player, mainLane, laneGames };
+}
+
 // 현재 후보의 상세 보기용 전적을 만든다. 실제로는 Game·Riot 캐시에서 조회한다.
-function mockProfile(player: FormationPlayer, champion: (id: string) => ChampionRef): TargetProfile {
+function mockProfile(player: AuctionPlayer, champion: (id: string) => ChampionRef): TargetProfile {
     const h = hash(player.participantId);
     const pick = (offset: number) =>
         champion(PROFILE_CHAMPIONS[(h + offset * 5) % PROFILE_CHAMPIONS.length]!);
     const games = 8 + (h % 30);
     const wins = Math.round(games * (0.35 + ((h >>> 5) % 30) / 100));
-    const mainLane = player.positions[0] ?? LANES[h % LANES.length]!;
+    const { mainLane, laneGames } = player;
     const tier = TIERS[h % TIERS.length]!;
     const fetchedAt = '2026-10-28T12:00:00.000Z';
     return {
@@ -118,17 +130,12 @@ function mockProfile(player: FormationPlayer, champion: (id: string) => Champion
                 wins: Math.round(played * (0.4 + ((h >>> index) % 40) / 100))
             };
         }),
-        laneGames: Object.fromEntries(
-            LANES.map((lane, index) => [
-                lane,
-                lane === mainLane ? Math.round(games * 0.6) : (h >>> index) % 5
-            ])
-        ) as TargetProfile['laneGames'],
+        laneGames,
         preferredChampions: [3, 4, 5].map(pick),
         recentGames: Array.from({ length: 8 }, (_, index) => ({
             id: `${player.participantId}-g${index}`,
             champion: pick(index % 3),
-            lane: index % 3 === 2 && player.positions[1] ? player.positions[1] : mainLane,
+            lane: index % 3 === 2 ? LANES[(h + 1) % LANES.length]! : mainLane,
             win: ((h >>> index) & 1) === 1,
             playedAt: new Date(Date.UTC(2026, 9, 28 - index * 3, 12)).toISOString()
         })),
@@ -424,7 +431,7 @@ export async function getMockAuction(
     const scrim = findMockScrimRecord(guildId, scrimId);
     if (!scrim) return null;
     const state = auctionState(scrim);
-    const players = toPlayers(scrim);
+    const players = toPlayers(scrim).map(mockAuctionPlayer);
     const byId = new Map(players.map((player) => [player.participantId, player]));
     const pick = (id: string) => byId.get(id)!;
     const teamName = (id: string | null) => state.teams.find((team) => team.id === id)?.name ?? null;

@@ -11,9 +11,11 @@ import {
     TextInputStyle
 } from 'discord.js';
 import type { ButtonInteraction, ChatInputCommandInteraction, ModalSubmitInteraction } from 'discord.js';
+import type { BotCreateScrimInput, BotCreateScrimResult } from '../../../../shared/bot-api.js';
 import { BotApiError, type BotApi } from '../api/client.js';
+import { withProgress } from './progress.js';
 import { formatKstMinute, scheduleFromKst } from '../commands/schedule.js';
-import { card, label, linkRow, notice, scrimUrl } from '../messages/shared.js';
+import { label, linkRow, notice, scrimUrl, webUrl } from '../messages/shared.js';
 
 interface CreationDraft {
     title: string;
@@ -31,7 +33,8 @@ export interface ScrimCreationForm {
     expiresAt: number;
     draft: CreationDraft;
     busy: boolean;
-    scrimId: string | null;
+    request: BotCreateScrimInput | null;
+    result: BotCreateScrimResult | null;
 }
 
 export class ScrimCreationForms {
@@ -59,7 +62,8 @@ export class ScrimCreationForms {
                 hardFearless: 'false'
             },
             busy: false,
-            scrimId: null
+            request: null,
+            result: null
         };
         this.forms.set(form.id, form);
         return form;
@@ -125,12 +129,14 @@ export function creationModal(form: ScrimCreationForm) {
             ),
             choice(
                 'reserveCapacity',
-                '추가 대기 인원',
+                '추가 신청 정원',
                 form.draft.reserveCapacity,
                 Array.from({ length: 11 }, (_, count) => ({
-                    label: count === 0 ? '대기 없음' : `${count}명`,
+                    label: `추가 정원 ${count}명`,
                     value: String(count)
                 }))
+            ).setDescription(
+                '전체 신청 정원은 선발 인원에 이 수를 더해요. 0명이어도 정원 안에서 늦게 합류할 수 있고, 빈 선발 자리는 일반 참가로 채워요.'
             ),
             choice('hardFearless', '하드 피어리스', form.draft.hardFearless, [
                 { label: '사용 안 함', value: 'false' },
@@ -139,7 +145,7 @@ export function creationModal(form: ScrimCreationForm) {
         );
 }
 
-const expired = () => notice('작성 화면이 만료됐어요. /내전모집으로 다시 열어 주세요.');
+const expired = () => notice('작성 화면이 만료됐어요. /내전목록에서 생성 여부를 먼저 확인해 주세요.');
 
 export async function openScrimCreation(
     interaction: ChatInputCommandInteraction | ButtonInteraction,
@@ -159,7 +165,7 @@ export async function openScrimCreation(
 export async function reopenScrimCreation(interaction: ButtonInteraction, forms: ScrimCreationForms) {
     const id = /^scrim-create:edit:([a-f0-9]{24})$/.exec(interaction.customId)?.[1];
     const form = id ? forms.get(id, interaction.user.id, interaction.guildId) : null;
-    if (!form || form.scrimId || form.busy) {
+    if (!form || form.request || form.busy) {
         await interaction.reply({
             ...expired(),
             flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral
@@ -197,69 +203,148 @@ function creationInput(form: ScrimCreationForm) {
     };
 }
 
-function createdReply(form: ScrimCreationForm, origin: URL) {
+function creationButton(form: ScrimCreationForm, action: 'edit' | 'check', title: string) {
+    return new ButtonBuilder()
+        .setCustomId(`scrim-create:${action}:${form.id}`)
+        .setLabel(title)
+        .setStyle(ButtonStyle.Primary);
+}
+
+function creationNotice(message: string, button: ButtonBuilder) {
+    const reply = notice(message);
     return {
-        ...notice(`**${label(form.draft.title, 50)}** 내전을 만들었어요.`),
-        components: [
-            card(`**${label(form.draft.title, 50)}** 내전을 만들었어요.`),
-            linkRow('웹에서 내전 보기', scrimUrl(origin, form.guildId, form.scrimId!))
-        ]
+        ...reply,
+        components: [...reply.components, new ActionRowBuilder<ButtonBuilder>().addComponents(button)]
     };
 }
 
+function createdReply(form: ScrimCreationForm, origin: URL) {
+    const { scrimId, publication } = form.result!;
+    const links = linkRow('웹에서 내전 보기', scrimUrl(origin, form.guildId, scrimId));
+    let status: string;
+    switch (publication?.state) {
+        case 'sent':
+            status = `<#${publication.channelId}>에 모집 글을 게시했어요.`;
+            links.addComponents(
+                new ButtonBuilder()
+                    .setStyle(ButtonStyle.Link)
+                    .setLabel('모집 글 보기')
+                    .setURL(
+                        `https://discord.com/channels/${form.guildId}/${publication.channelId}/${publication.messageId}`
+                    )
+            );
+            break;
+        case 'unconfigured':
+            status =
+                '모집 채널이 없어 게시하지 않았어요. 서버 관리에서 채널을 지정하면 이 내전도 자동으로 게시돼요.';
+            links.addComponents(
+                new ButtonBuilder()
+                    .setStyle(ButtonStyle.Link)
+                    .setLabel('웹에서 서버 관리')
+                    .setURL(webUrl(origin, `/g/${form.guildId}/admin`))
+            );
+            break;
+        case 'blocked':
+            status = `<#${publication.channelId}> 게시에 실패했어요. /게시복구에서 원인을 확인해 주세요.`;
+            break;
+        case 'uncertain':
+            status = `<#${publication.channelId}>에 글이 있는지 확인한 뒤 /게시복구에서 처리해 주세요.`;
+            break;
+        case 'queued':
+            status = `<#${publication.channelId}>에 게시를 예약했어요.`;
+            break;
+        case 'inactive':
+            status = '현재 예약된 모집 글이 없어요. 웹에서 내전 상태를 확인해 주세요.';
+            break;
+        default:
+            status = '모집 글의 게시 상태를 확인하지 못했어요.';
+    }
+    if (publication?.state !== 'sent' && publication?.state !== 'inactive')
+        links.addComponents(creationButton(form, 'check', '게시 상태 확인'));
+    const reply = notice(`## ${label(form.draft.title, 50)}\n내전을 만들었어요. ${status}`);
+    return { ...reply, components: [...reply.components, links] };
+}
+
+function pendingReply(form: ScrimCreationForm) {
+    return creationNotice(
+        form.result
+            ? '내전은 생성됐어요. 게시 상태를 다시 확인해 주세요.'
+            : '생성 여부를 확인하지 못했어요. 처음 입력한 내용으로 같은 요청을 다시 확인해 주세요.',
+        creationButton(form, 'check', form.result ? '게시 상태 확인' : '생성 결과 확인')
+    );
+}
+
+async function createOrCheck(form: ScrimCreationForm, api: BotApi, origin: URL) {
+    try {
+        form.request ??= {
+            ...creationInput(form),
+            actorId: form.actorId,
+            interactionId: form.interactionId
+        };
+        form.result = await api.createScrim(form.guildId, form.request);
+    } catch (error) {
+        if (
+            error instanceof CreationInputError ||
+            (error instanceof BotApiError && error.status === 400 && !form.result)
+        ) {
+            form.request = null;
+            return creationNotice(error.message, creationButton(form, 'edit', '입력 수정'));
+        }
+        if (error instanceof BotApiError && error.status < 500 && error.status !== 429) {
+            if (error.status === 403)
+                return notice('서버 운영자 권한이 필요해요. 운영자에게 모집을 요청해 주세요.');
+            if (error.code === 'CONFLICT' && error.message.includes('시즌'))
+                return notice(
+                    '활성 시즌이 없어요. 첫 사용이면 /초기설정을 실행하고, 기존 서버라면 /시즌에서 확인해 주세요.'
+                );
+            return notice(error.message);
+        }
+        return pendingReply(form);
+    }
+    return createdReply(form, origin);
+}
+
 export async function submitScrimCreation(
-    interaction: ModalSubmitInteraction,
+    interaction: ModalSubmitInteraction | ButtonInteraction,
     api: BotApi,
     origin: URL,
     forms: ScrimCreationForms
 ) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const id = /^scrim-create:([a-f0-9]{24})$/.exec(interaction.customId)?.[1];
+    const check = interaction.isButton();
+    if (check) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const id = (check ? /^scrim-create:check:([a-f0-9]{24})$/ : /^scrim-create:([a-f0-9]{24})$/).exec(
+        interaction.customId
+    )?.[1];
     const form = id ? forms.get(id, interaction.user.id, interaction.guildId) : null;
-    if (!form) {
+    if (!form || (check && !form.request)) {
         await interaction.editReply(expired());
         return;
     }
-    if (form.scrimId) {
-        await interaction.editReply(createdReply(form, origin));
+    if (form.busy) {
+        if (!check)
+            await interaction.editReply(notice('내전 생성 결과를 확인하고 있어요. 잠시만 기다려 주세요.'));
         return;
     }
-    if (form.busy) {
-        await interaction.editReply(notice('이 내전을 만들고 있어요. 잠시만 기다려 주세요.'));
+    if (!check && form.request) {
+        await interaction.editReply(form.result ? createdReply(form, origin) : pendingReply(form));
         return;
     }
     form.busy = true;
     try {
-        form.draft = {
-            title: interaction.fields.getTextInputValue('title'),
-            scheduledAt: interaction.fields.getTextInputValue('scheduledAt'),
-            teamCount: interaction.fields.getStringSelectValues('teamCount')[0] ?? '',
-            reserveCapacity: interaction.fields.getStringSelectValues('reserveCapacity')[0] ?? '',
-            hardFearless: interaction.fields.getStringSelectValues('hardFearless')[0] ?? ''
-        };
-        const input = creationInput(form);
-        // 입력 수정이나 응답 유실 뒤에도 최초 명령의 멱등 키로 같은 내전을 다시 만들지 않는다.
-        const result = await api.createScrim(form.guildId, {
-            ...input,
-            actorId: form.actorId,
-            interactionId: form.interactionId
-        });
-        form.scrimId = result.scrimId;
-        await interaction.editReply(createdReply(form, origin));
-    } catch (error) {
-        if (!(error instanceof CreationInputError) && !(error instanceof BotApiError)) throw error;
-        await interaction.editReply({
-            ...notice(error.message),
-            components: [
-                card(error.message),
-                new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId('scrim-create:edit:' + form.id)
-                        .setLabel('입력 수정')
-                        .setStyle(ButtonStyle.Primary)
-                )
-            ]
-        });
+        if (!check)
+            form.draft = {
+                title: interaction.fields.getTextInputValue('title'),
+                scheduledAt: interaction.fields.getTextInputValue('scheduledAt'),
+                teamCount: interaction.fields.getStringSelectValues('teamCount')[0] ?? '',
+                reserveCapacity: interaction.fields.getStringSelectValues('reserveCapacity')[0] ?? '',
+                hardFearless: interaction.fields.getStringSelectValues('hardFearless')[0] ?? ''
+            };
+        const run = () => createOrCheck(form, api, origin);
+        const reply = check
+            ? await withProgress(interaction, '내전 생성과 게시 상태를 확인하고 있어요.', run)
+            : await run();
+        await interaction.editReply(reply);
     } finally {
         form.busy = false;
     }

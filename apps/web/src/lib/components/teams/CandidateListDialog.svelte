@@ -2,14 +2,8 @@
     import Button from '#lib/components/common/Button.svelte';
     import Dialog from '#lib/components/common/Dialog.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
-    import PositionChips from '#lib/components/scrims/PositionChips.svelte';
-    import {
-        bestMmr,
-        formatMmr,
-        TEAM_SIZE,
-        type AuctionView,
-        type FormationPlayer
-    } from '#lib/features/scrims/formation.ts';
+    import AuctionPlayerPosition from './AuctionPlayerPosition.svelte';
+    import { TEAM_SIZE, type AuctionView, type AuctionPlayer } from '#lib/features/scrims/formation.ts';
 
     type Props = {
         open: boolean;
@@ -32,14 +26,13 @@
     }: Props = $props();
 </script>
 
-{#snippet row(player: FormationPlayer)}
+{#snippet row(player: AuctionPlayer)}
     <span class="flex min-w-0 flex-1 items-center gap-2">
         <PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="sm" />
         <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate text-ui font-semibold">{player.displayName}</span>
-            <PositionChips positions={player.positions} />
+            <AuctionPlayerPosition {player} />
         </span>
-        <span class="shrink-0 text-xs text-muted tabular-nums">MMR {formatMmr(bestMmr(player))}</span>
     </span>
 {/snippet}
 
@@ -50,7 +43,7 @@
     </div>
 {/snippet}
 
-{#snippet teamButtons(player: FormationPlayer, blocked: boolean)}
+{#snippet teamButtons(player: AuctionPlayer, blocked: boolean)}
     {#each auction.teams as team (team.id)}
         <Button
             variant="secondary"

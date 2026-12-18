@@ -242,6 +242,7 @@ test('HTTP 봇: 쿠키 없이 본인 계정으로 신청·수정·철회하고 �
             ...create,
             interactionId: interactionId(),
             registrationId: joined.registration!.id,
+            expectedRegistration: joined.registration,
             action: 'update',
             positions: ['top']
         })
@@ -253,6 +254,8 @@ test('HTTP 봇: 쿠키 없이 본인 계정으로 신청·수정·철회하고 �
     const waiting = await success<BotRegistrationContext>(
         await requestBot(f, base + '/registrations', 'PATCH', {
             ...change,
+            expectedRegistration: edited.registration,
+            positions: ['mid', 'jungle'],
             action: 'standby',
             expectedScheduledAt,
             availableAt
@@ -261,7 +264,7 @@ test('HTTP 봇: 쿠키 없이 본인 계정으로 신청·수정·철회하고 �
     assert.equal(waiting.registration?.status, 'standby');
     assert.equal(waiting.registration?.availableAt, availableAt);
     assert.equal(waiting.registration?.riotAccountId, account.id);
-    assert.deepEqual(waiting.registration?.positions, ['top']);
+    assert.deepEqual(waiting.registration?.positions, ['mid', 'jungle']);
     const selfSelect = await requestBot(f, base + '/registrations', 'PATCH', {
         ...change,
         interactionId: interactionId(),
@@ -284,6 +287,15 @@ test('HTTP 봇: 쿠키 없이 본인 계정으로 신청·수정·철회하고 �
         },
         { interval: 200, timeout: 15_000 }
     );
+    const expired = await requestBot(f, base + '/registrations', 'PATCH', {
+        ...change,
+        interactionId: interactionId(),
+        action: 'standby',
+        expectedScheduledAt,
+        availableAt,
+        expectedRegistration: waiting.registration
+    });
+    assert.equal(expired.status, 409);
     const withdrawn = await success<BotRegistrationContext>(
         await requestBot(f, base + '/registrations', 'PATCH', {
             actorId: HTTP_IDS.member,

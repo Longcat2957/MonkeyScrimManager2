@@ -4,7 +4,7 @@ import type { BotApi } from '../api/client.js';
 import { BotApiError, errorCode } from '../api/client.js';
 import { handleAutocomplete, handleCommand } from '../commands/scrims.js';
 import { notice } from '../messages/shared.js';
-import { handleRegistration, RegistrationForms, submitStandbyTime } from './registration.js';
+import { handleRegistration, RegistrationForms, submitRegistrationModal } from './registration.js';
 import { handleManualRegistration, ManualRegistrationForms } from './manual-registration.js';
 import { SeasonPanels, openSeasonPanel, handleSeasonButton, submitSeasonName } from './seasons.js';
 import {
@@ -50,15 +50,22 @@ export function createInteractionHandler(api: BotApi, origin: URL) {
                 await submitSeasonName(interaction, api, seasons);
             else if (interaction.isModalSubmit() && interaction.customId.startsWith('publication-recovery:'))
                 await submitRecoveryModal(interaction, api, recoveries);
-            else if (interaction.isModalSubmit() && interaction.customId.startsWith('scrim-create:'))
+            else if (
+                (interaction.isModalSubmit() && interaction.customId.startsWith('scrim-create:')) ||
+                (interaction.isButton() && interaction.customId.startsWith('scrim-create:check:'))
+            )
                 await submitScrimCreation(interaction, api, origin, creations);
-            else if (interaction.isModalSubmit() && interaction.customId.startsWith('standby-time:'))
-                await submitStandbyTime(interaction, api);
+            else if (
+                interaction.isModalSubmit() &&
+                (interaction.customId.startsWith('registration-apply:') ||
+                    interaction.customId.startsWith('standby-time:'))
+            )
+                await submitRegistrationModal(interaction, api, forms);
             else if (
                 (interaction.isButton() || interaction.isUserSelectMenu()) &&
                 interaction.customId.startsWith('manual-registration:')
             )
-                await handleManualRegistration(interaction, api, manualRegistrations);
+                await handleManualRegistration(interaction, api, manualRegistrations, origin);
             else if (interaction.isButton() || interaction.isStringSelectMenu())
                 await handleRegistration(interaction, api, forms);
         } catch (error) {
@@ -80,6 +87,7 @@ export function createInteractionHandler(api: BotApi, origin: URL) {
                         (interaction.isButton() &&
                             (interaction.customId.startsWith('registration:') ||
                                 interaction.customId.startsWith('registration-standby:') ||
+                                interaction.customId.startsWith('registration-view:') ||
                                 interaction.customId.startsWith('registration-withdraw:') ||
                                 interaction.customId.startsWith('manual-registration:open:')))
                     ) {

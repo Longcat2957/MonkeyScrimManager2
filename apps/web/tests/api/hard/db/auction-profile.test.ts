@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { and, eq } from 'drizzle-orm';
-import { LANES } from '../../../../src/lib/features/scrims/formation.ts';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { auctionPosition, LANES } from '../../../../src/lib/features/scrims/formation.ts';
 import * as schema from '../../../../src/lib/server/db/schema.ts';
 import { replaceMyChampionPreferences } from '../../../../src/lib/server/accounts/champions.ts';
 import { linkRiotAccount } from '../../../../src/lib/server/accounts/service.ts';
@@ -20,7 +21,7 @@ import {
     saveAuctionSetup,
     startAuction
 } from '../../../../src/lib/server/scrims/auction.ts';
-import { champion, createGameFixture } from '../../support/domain-fixtures.ts';
+import { champion, createFormationFixture, createGameFixture } from '../../support/domain-fixtures.ts';
 
 async function fixture(t: TestContext) {
     const f = await createGameFixture(t);
@@ -88,6 +89,78 @@ async function fixture(t: TestContext) {
     };
     return { ...f, currentScrimId: scrimId, currentParticipants: participants, view, draw, revision };
 }
+
+test('희망 무관과 다른 라인 희망 모두 가장 많이 출전한 라인의 점수를 표시한다', async (t) => {
+    const f = await fixture(t);
+    const player = f.currentParticipants[2]!;
+    const preference = eq(schema.scrimParticipantPreferences.scrimParticipantId, player.id);
+    const current = async () => (await f.view()).players.find((row) => row.participantId === player.id)!;
+    await f.db
+        .insert(schema.scrimParticipantPreferences)
+        .values(
+            LANES.map((position, index) => ({ scrimParticipantId: player.id, position, priority: index + 1 }))
+        );
+    assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 무관', mmr: null });
+    await f.db.insert(schema.userPositionMmr).values([
+        { userId: player.userId!, seasonId: f.season.id, position: 'mid', mmr: 1580 },
+        { userId: player.userId!, seasonId: f.season.id, position: 'top', mmr: 1620 }
+    ]);
+    await f.createGame(f.db, 1);
+    await f.createGame(f.db, 2);
+    const last = await f.createGame(f.db, 3, f.match.id, 'a', { startedAt: new Date() });
+    await f.db
+        .update(schema.gameParticipants)
+        .set({ position: null })
+        .where(
+            and(
+                eq(schema.gameParticipants.gameId, last.id),
+                eq(schema.gameParticipants.roflParticipantIndex, 0)
+            )
+        );
+    await f.db
+        .update(schema.gameParticipants)
+        .set({ position: 'top' })
+        .where(
+            and(
+                eq(schema.gameParticipants.gameId, last.id),
+                eq(schema.gameParticipants.roflParticipantIndex, 2)
+            )
+        );
+    const expected = { lane: 'mid', label: '주력 미드', mmr: 1580 };
+    const any = await current();
+    assert.deepEqual(any.laneGames, { top: 1, jungle: 0, mid: 2, bot: 0, support: 0 });
+    assert.deepEqual(auctionPosition(any), expected);
+    await f.db.delete(schema.scrimParticipantPreferences).where(preference);
+    await f.db
+        .insert(schema.scrimParticipantPreferences)
+        .values({ scrimParticipantId: player.id, position: 'top', priority: 1 });
+    const top = await current();
+    assert.deepEqual(top.positions, ['top']);
+    assert.deepEqual(auctionPosition(top), expected);
+    await f.db.update(schema.matches).set({ status: 'cancelled' }).where(eq(schema.matches.id, f.match.id));
+    assert.deepEqual(auctionPosition(await current()), { lane: 'top', label: '희망 탑', mmr: 1620 });
+    await f.db.update(schema.scrims).set({ mmrSeasonId: null }).where(eq(schema.scrims.id, f.currentScrimId));
+    assert.deepEqual(auctionPosition(await current()), { lane: null, label: '포지션 미확인', mmr: null });
+});
+
+test('10인과 20인 경매에서 선발자 전체의 출전 라인을 한 번만 집계한다', async (t) => {
+    for (const teamCount of [2, 4] as const) {
+        const f = await createFormationFixture(t, teamCount, 'auction');
+        let queries = 0;
+        const db = drizzle({
+            client: f.pool,
+            schema,
+            logger: {
+                logQuery(query) {
+                    if (query.includes('from "game_participants"')) queries++;
+                }
+            }
+        });
+        const setup = await getAuction(db, null, f.guildId, f.scrimId);
+        assert.equal(setup?.players.length, teamCount * 5);
+        assert.equal(queries, 1);
+    }
+});
 
 test('공개 경매는 현재 후보의 실제 0기록을 제공하고 후보가 없으면 조회하지 않는다', async (t) => {
     const f = await fixture(t);
@@ -301,6 +374,20 @@ test('출전 수가 같은 주력 위치는 기존 개인 전적처럼 최근 �
     assert.equal(profile.laneGames[LANES[target.index % 5]!], 1);
     assert.equal(profile.laneGames[recentLane], 1);
     assert.equal(profile.mainLane, recentLane);
+    const open = (await f.view()).openLot!;
+    assert.equal(open.mainLane, recentLane);
+    assert.deepEqual(open.laneGames, profile.laneGames);
+    await passAuctionLot(
+        f.db,
+        f.manager,
+        f.guildId,
+        f.currentScrimId,
+        { ...(await f.revision()), lotId: target.state.openLotId! },
+        f.access
+    );
+    const unsold = (await f.view()).unsold[0]!;
+    assert.equal(unsold.mainLane, recentLane);
+    assert.deepEqual(unsold.laneGames, profile.laneGames);
 });
 
 test('활성 시즌이 바뀌어도 경매에 고정한 시즌의 참고 전적을 읽는다', async (t) => {

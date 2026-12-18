@@ -181,7 +181,12 @@ test('확인 버튼에서만 최초 시즌과 확인 interaction을 보내며 �
         }
     } as unknown as BotApi;
     const confirm = () => asButton(interaction(`season:confirm:${panel.id}:${panel.version}`));
-    await handleSeasonButton(confirm(), api, panels);
+    const concurrent = interaction(`season:confirm:${panel.id}:${panel.version}`);
+    await Promise.all([
+        handleSeasonButton(confirm(), api, panels),
+        handleSeasonButton(asButton(concurrent), api, panels)
+    ]);
+    assert.match(JSON.stringify(concurrent.replies), /처리하고 있어요/);
     await handleSeasonButton(confirm(), api, panels);
     assert.deepEqual(calls, [
         {
@@ -232,20 +237,50 @@ test('잘못된 이름은 전환하지 않고 권한 회수·오래된 시즌 �
         await submitSeasonName(asModal(interaction(`season:name:${panel.id}`)), {} as BotApi, panels);
         let calls = 0;
         const error = new BotApiError(status, status === 403 ? 'FORBIDDEN' : 'CONFLICT', '전환 실패');
-        await assert.rejects(
-            handleSeasonButton(
-                asButton(interaction(`season:confirm:${panel.id}:${panel.version}`)),
-                {
-                    rotateSeason: async () => {
-                        calls++;
-                        throw error;
-                    }
-                } as unknown as BotApi,
-                panels
-            ),
-            (cause) => cause === error
+        const confirm = interaction(`season:confirm:${panel.id}:${panel.version}`);
+        await handleSeasonButton(
+            asButton(confirm),
+            {
+                rotateSeason: async () => {
+                    calls++;
+                    throw error;
+                }
+            } as unknown as BotApi,
+            panels
         );
+        assert.match(JSON.stringify(confirm.replies), /전환 실패.*최신 시즌/);
+        assert.doesNotMatch(JSON.stringify(confirm.replies), /전환 결과 확인/);
+        assert.equal(panel.requestId, null);
         assert.equal(calls, 1);
         assert.equal(panel.result, null);
     }
+});
+
+test('시즌 전환 결과가 불명확할 때는 돌아가기 대신 최초 전환 요청을 그대로 재확인한다', async () => {
+    const panels = new SeasonPanels();
+    const panel = panels.create(USER, GUILD, snapshot());
+    await submitSeasonName(asModal(interaction(`season:name:${panel.id}`)), {} as BotApi, panels);
+    const calls: BotRotateSeasonInput[] = [];
+    const api = {
+        rotateSeason: async (_guild: string, input: BotRotateSeasonInput) => {
+            calls.push(input);
+            if (calls.length === 1) throw new BotApiError(503, 'ERROR', '연결 종료');
+            return { current: season({ id: NEXT }), completed: [] };
+        }
+    } as unknown as BotApi;
+    const id = `season:confirm:${panel.id}:${panel.version}`;
+    const confirm = interaction(id);
+    await handleSeasonButton(asButton(confirm), api, panels);
+    assert.match(JSON.stringify(confirm.replies), /전환 결과 확인/);
+    assert.doesNotMatch(JSON.stringify(confirm.replies), /돌아가기/);
+    const back = interaction(`season:back:${panel.id}`);
+    await handleSeasonButton(asButton(back), api, panels);
+    assert.match(JSON.stringify(back.replies), /전환 결과 확인/);
+    assert.equal(calls.length, 1);
+    const check = interaction(id);
+    check.value.id = '970000000000000801';
+    await handleSeasonButton(asButton(check), api, panels);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], calls[1]);
+    assert.match(JSON.stringify(check.replies), /전환 완료/);
 });

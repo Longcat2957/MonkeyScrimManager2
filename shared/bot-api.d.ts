@@ -3,6 +3,7 @@ export interface BotInitializationResult {
     guildId: string;
     seasonId: string;
     membersSynced: number;
+    recruitmentChannelId?: string | null;
 }
 
 export interface BotSeason {
@@ -58,6 +59,7 @@ export interface BotRegistrationInput {
     interactionId: string;
     action: 'create' | 'update' | 'withdraw' | 'standby';
     registrationId?: string;
+    expectedRegistration?: NonNullable<BotRegistrationContext['registration']>;
     riotAccountId?: string | null;
     positions?: BotPosition[];
     availableAt?: string;
@@ -84,6 +86,7 @@ export interface BotManualRegistrationResult {
 }
 
 export interface BotPublicationData {
+    guildName?: string;
     title: string;
     status: BotScrimStatus;
     scheduledAt: string | null;
@@ -147,6 +150,14 @@ export interface BotPublicationResult {
     channelId?: string;
     errorCode?: string;
     retryAfterSeconds?: number;
+}
+
+export interface BotCreateScrimResult {
+    scrimId: string;
+    publication:
+        | { state: 'unconfigured' | 'inactive' }
+        | { state: 'queued' | 'blocked' | 'uncertain'; channelId: string }
+        | { state: 'sent'; channelId: string; messageId: string };
 }
 
 export interface BotCreateScrimInput {

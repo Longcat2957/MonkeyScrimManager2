@@ -9,7 +9,8 @@ import {
 import type { ButtonInteraction, UserSelectMenuInteraction } from 'discord.js';
 import type { BotManualRegistrationContext, BotManualRegistrationInput } from '../../../../shared/bot-api.js';
 import { BotApiError, type BotApi } from '../api/client.js';
-import { card, label, notice } from '../messages/shared.js';
+import { withProgress } from './progress.js';
+import { card, label, linkRow, notice, scrimUrl } from '../messages/shared.js';
 
 interface ManualRegistrationForm {
     id: string;
@@ -57,7 +58,7 @@ export class ManualRegistrationForms {
     }
 }
 
-export function manualRegistrationPanel(form: ManualRegistrationForm) {
+export function manualRegistrationPanel(form: ManualRegistrationForm, origin?: URL) {
     const components: (ReturnType<typeof card> | ActionRowBuilder<ButtonBuilder | UserSelectMenuBuilder>)[] =
         [
             card(
@@ -84,6 +85,8 @@ export function manualRegistrationPanel(form: ManualRegistrationForm) {
                     .setMaxValues(1)
             )
         );
+    if (origin)
+        components.push(linkRow('웹에서 명부 관리', scrimUrl(origin, form.guildId, form.context.scrimId)));
     return {
         flags: MessageFlags.IsComponentsV2 as const,
         components,
@@ -97,7 +100,8 @@ const expired = () =>
 export async function handleManualRegistration(
     interaction: ButtonInteraction | UserSelectMenuInteraction,
     api: BotApi,
-    forms: ManualRegistrationForms
+    forms: ManualRegistrationForms,
+    origin?: URL
 ) {
     const scrimId = /^manual-registration:open:([a-f0-9-]{36})$/.exec(interaction.customId)?.[1];
     if (scrimId && interaction.isButton()) {
@@ -108,7 +112,7 @@ export async function handleManualRegistration(
         }
         const context = await api.manualRegistration(interaction.guildId, scrimId, interaction.user.id);
         await interaction.editReply(
-            manualRegistrationPanel(forms.create(interaction.user.id, interaction.guildId, context))
+            manualRegistrationPanel(forms.create(interaction.user.id, interaction.guildId, context), origin)
         );
         return;
     }
@@ -121,32 +125,55 @@ export async function handleManualRegistration(
         });
         return;
     }
-    await interaction.deferUpdate();
-    if (form.busy) return;
-    const retry = parsed[1] === 'retry';
-    if (form.pending && !retry) {
-        await interaction.editReply(manualRegistrationPanel(form));
+    if (form.busy) {
+        await interaction.reply({
+            ...notice('참가자를 추가하고 있어요.'),
+            flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral
+        });
         return;
     }
-    if (!retry && !form.context.canAdd) {
-        await interaction.editReply(manualRegistrationPanel(form));
-        return;
-    }
-    if (!retry) {
-        if (!interaction.isUserSelectMenu() || interaction.values.length !== 1) {
-            await interaction.editReply(expired());
-            return;
-        }
-        form.pending = {
-            actorId: form.actorId,
-            userId: interaction.values[0]!,
-            interactionId: interaction.id
-        };
-    }
-    if (!form.pending) return;
     form.busy = true;
     try {
-        const result = await api.addParticipant(form.guildId, form.context.scrimId, form.pending);
+        await interaction.deferUpdate();
+        const retry = parsed[1] === 'retry';
+        if (form.pending && !retry) {
+            await interaction.editReply(manualRegistrationPanel(form, origin));
+            return;
+        }
+        if (!retry && !form.context.canAdd) {
+            await interaction.editReply(manualRegistrationPanel(form, origin));
+            return;
+        }
+        if (!retry) {
+            if (!interaction.isUserSelectMenu() || interaction.values.length !== 1) {
+                await interaction.editReply(expired());
+                return;
+            }
+            form.pending = {
+                actorId: form.actorId,
+                userId: interaction.values[0]!,
+                interactionId: interaction.id
+            };
+        }
+        const pending = form.pending;
+        if (!pending) return;
+        await addParticipant(interaction, api, form, pending);
+        await interaction.editReply(manualRegistrationPanel(form, origin));
+    } finally {
+        form.busy = false;
+    }
+}
+
+async function addParticipant(
+    interaction: ButtonInteraction | UserSelectMenuInteraction,
+    api: BotApi,
+    form: ManualRegistrationForm,
+    pending: BotManualRegistrationInput
+) {
+    try {
+        const result = await withProgress(interaction, '참가자를 추가하고 있어요.', () =>
+            api.addParticipant(form.guildId, form.context.scrimId, pending)
+        );
         form.context = result.context;
         form.feedback =
             `**${label(result.participant.name, 80)}**님을 ${result.participant.status === 'selected' ? '선발' : '대기'}로 추가했어요.` +
@@ -163,8 +190,5 @@ export async function handleManualRegistration(
             error instanceof BotApiError
                 ? error.message
                 : '요청 결과를 확인하지 못했어요. 같은 요청으로 다시 확인해 주세요.';
-    } finally {
-        form.busy = false;
     }
-    await interaction.editReply(manualRegistrationPanel(form));
 }

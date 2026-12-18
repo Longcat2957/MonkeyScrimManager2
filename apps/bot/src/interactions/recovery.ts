@@ -76,6 +76,13 @@ export class RecoveryForms {
         return form;
     }
 
+    // 검색 전 메시지나 이미 열린 모달이 새로 선택한 작업을 처리하지 못하게 한다.
+    rotate(form: RecoveryForm) {
+        if (!this.forms.delete(form.id)) return;
+        form.id = randomBytes(12).toString('hex');
+        this.forms.set(form.id, form);
+    }
+
     get(id: string, actorId: string, guildId: string | null): RecoveryForm | null {
         const form = this.forms.get(id);
         if (!form) return null;
@@ -110,6 +117,32 @@ export function publicationChoiceName(item: BotFailedPublication): string {
     return prefix + targetText + ' · ' + shortened(item.title, 100 - prefix.length - targetText.length - 3);
 }
 
+function recoveryHint(item: BotFailedPublication) {
+    if (item.state === 'uncertain')
+        return item.kind === 'confirmation_dm'
+            ? '중복 전송을 막기 위해 수신자에게 DM이 도착했는지 먼저 확인해 주세요.'
+            : '채널에서 같은 글을 먼저 찾아 연결해 주세요. 글이 없을 때만 새로 게시하세요.';
+    switch (item.errorCode) {
+        case 'MESSAGE_MISSING':
+        case 'DISCORD_10008':
+            return '기존 메시지를 찾지 못했어요. 같은 글이 있으면 연결하고, 없으면 ‘글 없음 확인’을 눌러 주세요.';
+        case 'DISCORD_50013':
+        case 'DISCORD_50001':
+            return '봇이 채널을 보고 메시지를 보내거나 이전 글을 읽을 수 있는지 권한을 확인해 주세요.';
+        case 'CHANNEL_MISSING':
+        case 'DISCORD_10003':
+            return '서버 관리에서 게시 채널을 확인하고 목록을 새로고침해 주세요.';
+        case 'DISCORD_50007':
+            return '수신자에게 서버 멤버의 DM을 허용했는지 확인한 뒤 다시 시도해 주세요.';
+        default:
+            return '게시 대상을 확인한 뒤 다시 시도해 주세요.';
+    }
+}
+
+function canRetry(item: BotFailedPublication) {
+    return item.state === 'blocked' && !['MESSAGE_MISSING', 'DISCORD_10008'].includes(item.errorCode ?? '');
+}
+
 export function recoveryPanel(form: RecoveryForm) {
     const selected = form.publications.find((item) => item.id === form.selectedId);
     const sections = [form.query ? `검색: **${label(form.query, 100)}**` : '최근 갱신한 작업부터 표시해요.'];
@@ -119,7 +152,11 @@ export function recoveryPanel(form: RecoveryForm) {
     if (selected && !form.completed)
         sections.push(
             `### ${label(selected.title, 100)}\n${KINDS[selected.kind]} · ${selected.state === 'uncertain' ? '전달 불명' : '게시 실패'}` +
-                (selected.targetLabel ? `\n${label(selected.targetLabel, 250)}` : '')
+                (selected.targetLabel ? `\n${label(selected.targetLabel, 250)}` : '') +
+                (selected.channelId && selected.kind !== 'confirmation_dm'
+                    ? `\n<#${selected.channelId}>`
+                    : '') +
+                (form.pending || form.confirmingAbsent ? '' : `\n${recoveryHint(selected)}`)
         );
     const components: (
         | ReturnType<typeof card>
@@ -175,7 +212,7 @@ export function recoveryPanel(form: RecoveryForm) {
         components.push(card('복구할 작업이 없어요. 검색어를 바꾸거나 목록을 새로고침해 주세요.'));
     if (selected && !form.completed) {
         const actions = new ActionRowBuilder<ButtonBuilder>();
-        if (selected.state === 'blocked')
+        if (canRetry(selected))
             actions.addComponents(button(form, 'retry', '다시 시도', ButtonStyle.Primary));
         actions.addComponents(
             button(form, 'message', '기존 글 연결').setDisabled(!selected.channelId),
@@ -192,7 +229,8 @@ export function recoveryPanel(form: RecoveryForm) {
     return reply;
 }
 
-const expired = () => notice('복구 화면이 만료됐어요. /게시복구로 다시 열어 주세요.');
+const expired = () =>
+    notice('이전 화면이거나 만료됐어요. 최신 화면을 사용하거나 /게시복구로 다시 열어 주세요.');
 
 function modal(form: RecoveryForm, message: BotFailedPublication | null) {
     const field = new TextInputBuilder()
@@ -247,7 +285,8 @@ async function retry(
         form.pending = null;
         form.completed = true;
         form.confirmingAbsent = false;
-        form.feedback = '게시 작업을 다시 처리하도록 예약했어요.';
+        const target = form.publications.find((item) => item.id === form.selectedId)!;
+        form.feedback = `**${label(target.title, 100)}** · ${KINDS[target.kind]} 복구를 예약했어요.`;
     } catch (error) {
         // 전송 뒤 응답 유실일 수 있으므로 불명확한 실패는 같은 멱등 키·내용으로만 다시 확인한다.
         if (error instanceof BotApiError && error.status < 500) form.pending = null;
@@ -320,12 +359,14 @@ export async function handleRecoveryComponent(
             else if (action === 'cancel-absent') form.confirmingAbsent = false;
             else if (action === 'confirm-absent' && form.confirmingAbsent)
                 await retry(form, api, interaction.id, { confirmAbsent: true });
-            else if (action === 'retry' && selected.state === 'blocked' && !form.confirmingAbsent)
+            else if (action === 'retry' && canRetry(selected) && !form.confirmingAbsent)
                 await retry(form, api, interaction.id, {});
         }
+        forms.rotate(form);
         await interaction.editReply(recoveryPanel(form));
     } catch (error) {
         form.feedback = failureText(error);
+        forms.rotate(form);
         await interaction.editReply(recoveryPanel(form));
     } finally {
         form.busy = false;
@@ -357,21 +398,21 @@ export async function submitRecoveryModal(
     api: BotApi,
     forms: RecoveryForms
 ) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const parsed = /^publication-recovery:([a-f0-9]{24}):(search|message)(?::([a-f0-9-]{36}))?$/.exec(
         interaction.customId
     );
     const form = parsed ? forms.get(parsed[1]!, interaction.user.id, interaction.guildId) : null;
-    if (!parsed || !form) {
-        await interaction.editReply(expired());
-        return;
-    }
-    if (form.busy) {
-        await interaction.editReply(notice('복구 요청을 처리하고 있어요.'));
+    if (!parsed || !form || form.busy) {
+        await interaction.reply({
+            ...(form?.busy ? notice('복구 요청을 처리하고 있어요.') : expired()),
+            flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral
+        });
         return;
     }
     form.busy = true;
     try {
+        if (interaction.isFromMessage()) await interaction.deferUpdate();
+        else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         if (form.pending)
             throw new BotApiError(409, 'PENDING_REQUEST', '이전 복구 요청의 결과를 먼저 확인해 주세요.');
         const value = interaction.fields.getTextInputValue('value');
@@ -399,9 +440,11 @@ export async function submitRecoveryModal(
                 throw new BotApiError(400, 'INVALID_MESSAGE', '메시지 링크 또는 ID를 확인해 주세요.');
             await retry(form, api, interaction.id, { messageId });
         }
+        forms.rotate(form);
         await interaction.editReply(recoveryPanel(form));
     } catch (error) {
         form.feedback = failureText(error);
+        forms.rotate(form);
         await interaction.editReply(recoveryPanel(form));
     } finally {
         form.busy = false;

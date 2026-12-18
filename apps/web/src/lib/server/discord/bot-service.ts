@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNull, lte, or, sql } from 'dr
 import { alias } from 'drizzle-orm/pg-core';
 import type {
     BotCreateScrimInput,
+    BotCreateScrimResult,
     BotInitializationResult,
     BotFailedPublication,
     BotGuildSyncInput,
@@ -101,13 +102,18 @@ export async function initializeBotGuild(
             if (!active && seasons.length)
                 throw new DomainError('CONFLICT', '종료된 시즌이 있어요. 새 시즌 운영을 먼저 준비해 주세요');
             await tx.insert(guildDiscordSettings).values({ guildId }).onConflictDoNothing();
+            const [settings] = await tx
+                .select({ channelId: guildDiscordSettings.recruitmentChannelId })
+                .from(guildDiscordSettings)
+                .where(eq(guildDiscordSettings.guildId, guildId));
+            const recruitmentChannelId = settings?.channelId ?? null;
             const membersSynced = await saveGuildMembers(tx, guild, members);
-            if (active) return { guildId, seasonId: active.id, membersSynced };
+            if (active) return { guildId, seasonId: active.id, membersSynced, recruitmentChannelId };
             const [season] = await tx
                 .insert(mmrSeasons)
                 .values({ guildId, name: '시즌 1' })
                 .returning({ id: mmrSeasons.id });
-            return { guildId, seasonId: season!.id, membersSynced };
+            return { guildId, seasonId: season!.id, membersSynced, recruitmentChannelId };
         })
     );
 }
@@ -117,7 +123,7 @@ export async function createBotScrim(
     guildId: string,
     input: BotCreateScrimInput,
     access?: ScrimAccessDependencies
-): Promise<{ scrimId: string }> {
+): Promise<BotCreateScrimResult> {
     requireGuildId(guildId);
     const actor = botActor(input.actorId);
     const settings = validateSettings(input);
@@ -127,11 +133,59 @@ export async function createBotScrim(
         .update('discord:' + input.interactionId)
         .digest('hex');
     const requestId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-    return db.transaction(async (tx) =>
-        withBotReceipt(tx, { ...input, guildId, operation: 'create-scrim', payload: settings }, async () => ({
-            scrimId: await createScrimInTransaction(tx, actor, guildId, settings, requestId)
-        }))
-    );
+    return db.transaction(async (tx) => {
+        const { scrimId } = await withBotReceipt(
+            tx,
+            { ...input, guildId, operation: 'create-scrim', payload: settings },
+            async () => ({
+                scrimId: await createScrimInTransaction(tx, actor, guildId, settings, requestId)
+            })
+        );
+        // 생성 결과는 고정하되 게시 상태는 같은 요청을 확인할 때마다 최신 작업에서 읽는다.
+        return { scrimId, publication: await recruitmentPublication(tx, guildId, scrimId) };
+    });
+}
+
+async function recruitmentPublication(
+    tx: Transaction,
+    guildId: string,
+    scrimId: string
+): Promise<BotCreateScrimResult['publication']> {
+    const [row] = await tx
+        .select({
+            scrimStatus: scrims.status,
+            channelId: guildDiscordSettings.recruitmentChannelId,
+            status: discordPublicationJobs.status,
+            sentChannelId: scrimDiscordMessages.channelId,
+            messageId: scrimDiscordMessages.messageId
+        })
+        .from(scrims)
+        .leftJoin(guildDiscordSettings, eq(guildDiscordSettings.guildId, scrims.guildId))
+        .leftJoin(
+            discordPublicationJobs,
+            and(
+                eq(discordPublicationJobs.scrimId, scrims.id),
+                eq(discordPublicationJobs.kind, 'recruitment'),
+                eq(discordPublicationJobs.subjectId, 'scrim')
+            )
+        )
+        .leftJoin(
+            scrimDiscordMessages,
+            and(
+                eq(scrimDiscordMessages.scrimId, scrims.id),
+                eq(scrimDiscordMessages.kind, 'recruitment'),
+                eq(scrimDiscordMessages.subjectId, 'scrim')
+            )
+        )
+        .where(and(eq(scrims.guildId, guildId), eq(scrims.id, scrimId)));
+    if (!row || row.scrimStatus === 'cancelled') return { state: 'inactive' };
+    if (!row.channelId) return { state: 'unconfigured' };
+    const channelId = row.channelId;
+    if (row.status === 'blocked' || row.status === 'uncertain') return { state: row.status, channelId };
+    if (row.status === 'sent' && row.messageId && row.sentChannelId === channelId)
+        return { state: 'sent', channelId, messageId: row.messageId };
+    if (row.status === 'pending' || row.status === 'processing') return { state: 'queued', channelId };
+    return { state: 'inactive' };
 }
 
 async function registrationContext(
@@ -271,7 +325,7 @@ export async function mutateBotRegistration(
         input.action === 'create' || (input.action === 'standby' && input.registrationId === undefined);
     if (!creating) requireUuid(input.registrationId ?? '', '신청');
     const registration =
-        creating || input.action === 'update'
+        creating || input.action === 'update' || (input.action === 'standby' && input.positions !== undefined)
             ? validateRegistration({ riotAccountId: input.riotAccountId, positions: input.positions! })
             : null;
     await requireGuildMember(actor, guildId, { ...access, db });
@@ -296,11 +350,14 @@ export async function mutateBotRegistration(
                         guildId,
                         scrimId,
                         registration!,
-                        input.registrationId
+                        input.registrationId,
+                        input.expectedRegistration
                     );
                 else if (input.action === 'standby')
                     await setOwnStandbyInTransaction(tx, actor, guildId, scrimId, {
                         registrationId: input.registrationId!,
+                        expectedRegistration: input.expectedRegistration,
+                        positions: registration?.positions,
                         expectedScheduledAt: input.expectedScheduledAt,
                         availableAt: input.availableAt
                     });
@@ -310,7 +367,8 @@ export async function mutateBotRegistration(
                         actor,
                         guildId,
                         scrimId,
-                        input.registrationId
+                        input.registrationId,
+                        input.expectedRegistration
                     );
                 return registrationContext(tx, guildId, scrimId, actor.userId);
             }

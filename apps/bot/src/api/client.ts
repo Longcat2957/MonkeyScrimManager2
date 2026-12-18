@@ -1,5 +1,6 @@
 import type {
     BotCreateScrimInput,
+    BotCreateScrimResult,
     BotInitializationResult,
     BotGuildSyncInput,
     BotPublication,
@@ -122,7 +123,7 @@ export function createApiClient(options: {
             return request<BotSeasonSnapshot>('POST', guildPath(guildId) + '/seasons', input);
         },
         createScrim(guildId: string, input: BotCreateScrimInput) {
-            return request<{ scrimId: string }>('POST', guildPath(guildId) + '/scrims', input);
+            return request<BotCreateScrimResult>('POST', guildPath(guildId) + '/scrims', input);
         },
         registration(guildId: string, scrimId: string, actorId: string) {
             return request<BotRegistrationContext>(

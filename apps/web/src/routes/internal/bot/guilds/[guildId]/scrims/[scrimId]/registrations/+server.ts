@@ -10,6 +10,7 @@ const keys = [
     'interactionId',
     'action',
     'registrationId',
+    'expectedRegistration',
     'riotAccountId',
     'positions',
     'availableAt',

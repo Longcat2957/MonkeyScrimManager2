@@ -1,5 +1,5 @@
 import type { LolPosition } from '#lib/features/guild/types.ts';
-import type { FormationPlayer } from '#lib/features/scrims/formation.ts';
+import type { AuctionPlayer } from '#lib/features/scrims/formation.ts';
 
 // 소개 화면 체험의 가상 내전. 실제 사용자·서버 데이터가 아니며 운영 빌드에서도 같은 내용을 보여 준다.
 
@@ -100,9 +100,12 @@ export const demoQueue = ['demo-05', VISITOR_ID, 'demo-07'];
 
 export function formationPlayer(
     member: Pick<DemoMember, 'id' | 'name' | 'positions' | 'mmr'>
-): FormationPlayer {
+): AuctionPlayer {
     return {
         participantId: member.id,
+        // 체험에는 포지션별 출전 표본이 없어 희망 포지션과 예시 MMR을 표시한다.
+        mainLane: null,
+        laneGames: { top: 0, jungle: 0, mid: 0, bot: 0, support: 0 },
         userId: null,
         displayName: member.name,
         iconUrl: null,

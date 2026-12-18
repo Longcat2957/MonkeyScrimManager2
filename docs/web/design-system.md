@@ -25,7 +25,7 @@
 | 메뉴·대화상자 | `PopoverMenu`, `Dialog`. 확인은 `confirm`과 `ConfirmDialog`, 알림은 `toast`와 `ToastHost` |
 | 상태·목록 | `StatusTag`, `SectionState`, `Skeleton`, `Spinner`, `LinkCell` |
 | 목록 조작 | `SelectionTabs`, `SeasonSelector`, `PageNav` |
-| 사용자·포지션 | `PlayerFace`, `PlayerName`, `AvatarStack`, `PositionIcon`. 내전의 포지션 칩·분포는 [scrims](../../apps/web/src/lib/components/scrims/)의 `PositionChips`, `LaneMatrix` |
+| 사용자·포지션 | `PlayerFace`, `PlayerName`, `AvatarStack`, `PositionIcon`. [scrims](../../apps/web/src/lib/components/scrims/)의 `PositionChips`는 참가자별 희망 포지션, `LaneMatrix`는 소개 화면 체험의 분포를 표시한다. |
 
 선수를 나타내는 사진은 `PlayerFace`에 Discord 전역 아바타를 전달한다. 공개 프로필에 커스텀 사진이 없으면 Discord 기본 아바타를 사용한다. 비공개·탈퇴·삭제 사용자에게는 사진 URL을 전달하지 않으며, 이미지 로드에 실패하면 표시 이름의 첫 글자를 사용한다. 챔피언 초상화는 챔피언을 나타낼 때만 사용한다.
 

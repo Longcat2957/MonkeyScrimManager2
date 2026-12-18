@@ -247,15 +247,37 @@ test('봇 모집 생성은 재전송에 같은 내전을 반환하고 같은 int
     const input = { ...settings, actorId: f.ids.owner, interactionId: nextInteractionId() };
     await assert.rejects(createBotScrim(f.db, f.ids.guild, input, f.dependencies), errorCode('CONFLICT'));
     assert.equal((await f.db.select().from(schema.scrims)).length, 0);
-    await initializeBotGuild(
+    const initialized = await initializeBotGuild(
         f.db,
         f.ids.guild,
         { actorId: f.ids.owner, interactionId: nextInteractionId() },
         f.dependencies
     );
+    assert.equal(initialized.recruitmentChannelId, null);
     const first = await createBotScrim(f.db, f.ids.guild, input, f.dependencies);
     const replay = await createBotScrim(f.db, f.ids.guild, input, f.dependencies);
     assert.equal(replay.scrimId, first.scrimId);
+    assert.deepEqual(first.publication, { state: 'unconfigured' });
+    await setGuildDiscordSetting(
+        f.db,
+        f.owner,
+        f.ids.guild,
+        'recruitmentChannelId',
+        f.ids.channel,
+        f.dependencies
+    );
+    const check = async () => (await createBotScrim(f.db, f.ids.guild, input, f.dependencies)).publication;
+    assert.deepEqual(await check(), { state: 'queued', channelId: f.ids.channel });
+    const [job] = await claimPublication(f.db, 'worker');
+    assert.ok(job?.data.guildName);
+    assert.equal((await check()).state, 'queued');
+    await completePublication(f.db, job.id, {
+        leaseToken: job.leaseToken,
+        revision: job.revision,
+        outcome: 'sent',
+        messageId
+    });
+    assert.deepEqual(await check(), { state: 'sent', channelId: f.ids.channel, messageId });
     await assert.rejects(
         createBotScrim(f.db, f.ids.guild, { ...input, title: '다른 내용' }, f.dependencies),
         errorCode('CONFLICT')
@@ -380,6 +402,56 @@ test('합류 시각은 본인의 신청에만 저장되며 변경·재전송에�
         ),
         errorCode('CONFLICT')
     );
+});
+
+test('합류 시각과 희망 포지션을 함께 바꾸고 같은 시각에도 포지션만 수정할 수 있다', async (t) => {
+    const expectedScheduledAt = new Date().toISOString();
+    const f = await createBotFixture(t, true, expectedScheduledAt);
+    const save = (input: BotRegistrationInput) =>
+        mutateBotRegistration(f.db, f.ids.guild, f.scrimId, input, f.dependencies);
+    const selected = (await save(f.input())).registration!;
+    const [before] = await f.registrationRows();
+    const change: BotRegistrationInput = {
+        actorId: f.ids.member,
+        interactionId: nextInteractionId(),
+        action: 'standby',
+        registrationId: selected.id,
+        expectedRegistration: selected,
+        expectedScheduledAt,
+        availableAt: new Date(Date.now() + 3_600_000).toISOString(),
+        positions: ['jungle', 'bot']
+    };
+    await assert.rejects(save({ ...change, positions: ['top', 'top'] }), errorCode('INVALID_INPUT'));
+    const read = async () =>
+        (await getBotRegistration(f.db, f.ids.guild, f.scrimId, f.ids.member, f.dependencies)).registration!;
+    assert.deepEqual(await read(), selected);
+    const waiting = (await save(change)).registration!;
+    assert.deepEqual(waiting, {
+        ...selected,
+        status: 'standby',
+        availableAt: change.availableAt,
+        positions: ['jungle', 'bot']
+    });
+    const revision = (await f.row()).revision;
+    const edit: BotRegistrationInput = {
+        ...change,
+        interactionId: nextInteractionId(),
+        expectedRegistration: waiting,
+        positions: ['mid']
+    };
+    const edited = (await save(edit)).registration!;
+    assert.deepEqual(edited, { ...waiting, positions: ['mid'] });
+    assert.equal(edited.riotAccountId, f.account.id);
+    assert.deepEqual((await f.registrationRows())[0]?.joinedAt, before?.joinedAt);
+    assert.equal((await f.row()).revision, revision + 1);
+    assert.deepEqual((await save(edit)).registration, edited);
+    await assert.rejects(
+        save({ ...edit, interactionId: nextInteractionId(), positions: ['bot'] }),
+        errorCode('CONFLICT')
+    );
+    await save({ ...edit, interactionId: nextInteractionId(), expectedRegistration: edited });
+    assert.equal((await f.row()).revision, revision + 1);
+    assert.deepEqual(await read(), edited);
 });
 
 test('선발 만석에서도 봇으로 합류 시각을 등록·변경하고 전체 신청 정원을 지킨다', async (t) => {
@@ -1345,4 +1417,56 @@ test('불명 메시지 복구와 참가 신청이 실제 잠금에서 경합해�
     assert.equal(next?.messageId, messageId);
     assert.equal(next?.data.selected, 1);
     assert.equal(next?.revision, job.revision);
+});
+
+test('본인 신청의 이전 화면만 거절하고 다른 참가자의 변경과 동일 요청 재전송은 허용한다', async (t) => {
+    const expectedScheduledAt = new Date(Date.now() + 3_600_000).toISOString();
+    const availableAt = new Date(Date.now() + 7_200_000).toISOString();
+    const f = await createBotFixture(t, true, expectedScheduledAt);
+    const save = (input: BotRegistrationInput) =>
+        mutateBotRegistration(f.db, f.ids.guild, f.scrimId, input, f.dependencies);
+    const original = (await save(f.input())).registration!;
+    await save({ ...f.input(), actorId: f.ids.owner, riotAccountId: null });
+    const update: BotRegistrationInput = {
+        ...f.input(),
+        action: 'update',
+        registrationId: original.id,
+        expectedRegistration: original,
+        positions: ['mid']
+    };
+    const edited = await save(update);
+    assert.deepEqual(edited.registration?.positions, ['mid']);
+    assert.deepEqual(await save(update), edited);
+    const stale = { actorId: f.ids.member, registrationId: original.id, expectedRegistration: original };
+    await assert.rejects(
+        save({ ...update, interactionId: nextInteractionId(), positions: ['top'] }),
+        errorCode('CONFLICT')
+    );
+    await assert.rejects(
+        save({ ...stale, interactionId: nextInteractionId(), action: 'withdraw' }),
+        errorCode('CONFLICT')
+    );
+    await assert.rejects(
+        save({
+            ...stale,
+            interactionId: nextInteractionId(),
+            action: 'standby',
+            expectedScheduledAt,
+            availableAt
+        }),
+        errorCode('CONFLICT')
+    );
+    for (const patch of [{ riotAccountId: null }, { availableAt }, { status: 'standby' as const }]) {
+        await assert.rejects(
+            save({
+                ...stale,
+                expectedRegistration: { ...edited.registration!, ...patch },
+                interactionId: nextInteractionId(),
+                action: 'withdraw'
+            }),
+            errorCode('CONFLICT')
+        );
+    }
+    const latest = await getBotRegistration(f.db, f.ids.guild, f.scrimId, f.ids.member, f.dependencies);
+    assert.deepEqual(latest.registration, edited.registration);
 });

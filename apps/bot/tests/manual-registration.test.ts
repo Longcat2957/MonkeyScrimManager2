@@ -93,11 +93,14 @@ test('멤버 선택은 즉시 서버에 맡기고 성공한 별명·선발 상�
                 };
             }
         } as unknown as BotApi,
-        forms
+        forms,
+        new URL('https://monkeybot.test')
     );
     assert.deepEqual(calls, [{ actorId: USER, userId: TARGET, interactionId: '970000000000000100' }]);
     const json = JSON.stringify(request.replies);
     assert.match(json, /서버 별명/);
+    assert.match(json, /웹에서 명부 관리/);
+    assert.ok(json.includes(`https://monkeybot.test/g/${GUILD}/scrims/${SCRIM}`));
     assert.match(json, /선발로 추가/);
     assert.match(json, /정원이 찼어요/);
     assert.doesNotMatch(json, /manual-registration:select:/);
@@ -157,4 +160,38 @@ test('다른 실행자·서버·만료 화면과 잘못된 선택은 추가 API�
         forms
     );
     assert.equal(calls, 0);
+});
+
+test('늦은 추가 요청만 진행 안내를 표시하고 두 번 눌러도 한 명만 추가한다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const forms = new ManualRegistrationForms();
+    const form = forms.create(USER, GUILD, context());
+    const id = `manual-registration:select:${form.id}`;
+    const first = interaction(id, [TARGET]);
+    const second = interaction(id, [TARGET]);
+    let calls = 0;
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+        finish = resolve;
+    });
+    const api = {
+        addParticipant: async () => {
+            calls++;
+            await gate;
+            return { context: context(), participant: { name: '멤버', status: 'selected' } };
+        }
+    } as unknown as BotApi;
+    const saving = handleManualRegistration(first.value, api, forms);
+    const duplicate = handleManualRegistration(second.value, api, forms);
+    await Promise.resolve();
+    t.mock.timers.tick(1199);
+    assert.equal(first.replies.length, 0);
+    t.mock.timers.tick(1);
+    assert.match(JSON.stringify(first.replies), /추가하고 있어요/);
+    await duplicate;
+    assert.match(JSON.stringify(second.replies), /추가하고 있어요/);
+    finish();
+    await saving;
+    assert.equal(calls, 1);
+    assert.match(JSON.stringify(first.replies.at(-1)), /선발로 추가/);
 });

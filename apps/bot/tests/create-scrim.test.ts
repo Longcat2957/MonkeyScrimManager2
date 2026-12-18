@@ -55,6 +55,9 @@ function interaction(
             assert.deepEqual(options, { flags: MessageFlags.Ephemeral });
             value.deferred = true;
         },
+        deferUpdate: async () => {
+            value.deferred = true;
+        },
         showModal: async (modal: ModalBuilder) => {
             modals.push(modal);
             value.replied = true;
@@ -88,7 +91,7 @@ test('한국 시각 23:45에 연 새 모집은 다음 날 00:15를 표시하고 
         {
             createScrim: async (_guild: string, input: BotCreateScrimInput) => {
                 calls.push(input);
-                return { scrimId: SCRIM };
+                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -108,6 +111,8 @@ test('내전모집은 즉시 네이티브 입력창을 열고 팀·대기·피�
     assert.equal(request.replies.length, 0);
     const modal = request.modals[0]!.toJSON();
     assert.equal(modal.components.length, 5);
+    assert.match(JSON.stringify(modal), /추가 정원 0명/);
+    assert.doesNotMatch(JSON.stringify(modal), /대기 없음/);
     assert.ok(modal.components.every((component) => component.type === ComponentType.Label));
     const fields = modal.components
         .filter((component) => component.type === ComponentType.Label)
@@ -135,7 +140,7 @@ test('모달 제출은 KST·선택을 변환하고 최초 명령의 멱등 키�
         {
             createScrim: async (guild: string, input: BotCreateScrimInput) => {
                 calls.push({ guild, input });
-                return { scrimId: SCRIM };
+                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -168,11 +173,12 @@ test('모달 제출은 KST·선택을 변환하고 최초 명령의 멱등 키�
     ]);
     assert.ok(JSON.stringify(submitted.replies).includes(`/g/${GUILD}/scrims/${SCRIM}`));
     assert.match(JSON.stringify(submitted.replies), /웹에서 내전 보기/);
+    assert.match(JSON.stringify(submitted.replies), /모집 채널이 없어.*웹에서 서버 관리/);
     await handler(interaction('modal', customId, values).value);
     assert.equal(calls.length, 1);
 });
 
-test('입력 오류와 일시적 API 오류 뒤 초안을 수정해도 같은 생성 요청으로 재시도한다', async () => {
+test('입력 오류는 수정하고 응답 유실은 입력을 잠근 뒤 최초 생성 요청으로만 확인한다', async () => {
     const calls: BotCreateScrimInput[] = [];
     const handler = createInteractionHandler(
         {
@@ -180,7 +186,7 @@ test('입력 오류와 일시적 API 오류 뒤 초안을 수정해도 같은 �
                 calls.push(input);
                 if (calls.length === 1)
                     throw new BotApiError(503, 'API_UNAVAILABLE', '잠시 후 다시 시도해 주세요.');
-                return { scrimId: SCRIM };
+                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -202,12 +208,15 @@ test('입력 오류와 일시적 API 오류 뒤 초안을 수정해도 같은 �
     assert.equal(scheduleField(reopen.modals[0]!), '2026-02-29 20:00');
     const failed = interaction('modal', customId);
     await handler(failed.value);
-    assert.match(JSON.stringify(failed.replies), /입력 수정/);
+    assert.match(JSON.stringify(failed.replies), /생성 결과 확인/);
+    assert.doesNotMatch(JSON.stringify(failed.replies), /입력 수정/);
     const cleared = interaction('button', editId);
     await handler(cleared.value);
-    assert.equal(scheduleField(cleared.modals[0]!), '');
+    assert.equal(cleared.modals.length, 0);
     assert.equal(calls[0]?.scheduledAt, null);
-    await handler(interaction('modal', customId).value);
+    await handler(interaction('modal', customId, { ...draft, title: '바꾼 제목' }).value);
+    assert.equal(calls.length, 1);
+    await handler(interaction('button', customId.replace('scrim-create:', 'scrim-create:check:')).value);
     assert.equal(calls.length, 2);
     assert.deepEqual(calls[0], calls[1]);
     assert.equal(calls[0]!.interactionId, originalId);
@@ -234,4 +243,63 @@ test('다른 사용자·만료·재시작 전 작성 화면은 생성 API에 접
     now = 10 * 60_000;
     await submit(interaction('modal', 'scrim-create:' + form.id));
     assert.equal(creationModal({ ...form, draft }).toJSON().components.length, 5);
+});
+
+test('게시 예약 이후 같은 생성 요청으로 게시 완료를 확인하고 실제 메시지 링크를 연다', async () => {
+    const channelId = '970000000000000099';
+    const messageId = '970000000000000098';
+    const calls: BotCreateScrimInput[] = [];
+    const handler = createInteractionHandler(
+        {
+            createScrim: async (_guild: string, input: BotCreateScrimInput) => {
+                calls.push(input);
+                return {
+                    scrimId: SCRIM,
+                    publication:
+                        calls.length === 1
+                            ? { state: 'queued', channelId }
+                            : { state: 'sent', channelId, messageId }
+                };
+            }
+        } as unknown as BotApi,
+        origin
+    );
+    const command = interaction('command');
+    await handler(command.value);
+    const customId = command.modals[0]!.data.custom_id!;
+    const submit = interaction('modal', customId);
+    await handler(submit.value);
+    assert.match(JSON.stringify(submit.replies), /예약.*게시 상태 확인/);
+    assert.doesNotMatch(JSON.stringify(submit.replies), /모집 글 보기/);
+    const check = interaction('button', customId.replace('scrim-create:', 'scrim-create:check:'));
+    await handler(check.value);
+    assert.deepEqual(calls[0], calls[1]);
+    assert.ok(
+        JSON.stringify(check.replies).includes(
+            `https://discord.com/channels/${GUILD}/${channelId}/${messageId}`
+        )
+    );
+});
+
+test('운영자 권한과 시즌 오류는 입력 수정을 권하지 않는다', async () => {
+    for (const status of [403, 409]) {
+        const handler = createInteractionHandler(
+            {
+                createScrim: async () => {
+                    throw new BotApiError(
+                        status,
+                        status === 403 ? 'FORBIDDEN' : 'CONFLICT',
+                        '활성 시즌이 없어요'
+                    );
+                }
+            } as unknown as BotApi,
+            origin
+        );
+        const command = interaction('command');
+        await handler(command.value);
+        const submit = interaction('modal', command.modals[0]!.data.custom_id!);
+        await handler(submit.value);
+        assert.match(JSON.stringify(submit.replies), status === 403 ? /운영자 권한/ : /초기설정/);
+        assert.doesNotMatch(JSON.stringify(submit.replies), /입력 수정|생성 결과 확인/);
+    }
 });

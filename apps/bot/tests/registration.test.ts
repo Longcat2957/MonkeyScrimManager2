@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ComponentType, ModalBuilder } from 'discord.js';
 import type { ButtonInteraction, ModalSubmitInteraction, StringSelectMenuInteraction } from 'discord.js';
-import type { BotApi } from '../src/api/client.ts';
+import { BotApiError, type BotApi } from '../src/api/client.ts';
 import type { BotRegistrationInput } from '../../../shared/bot-api.js';
 import {
     handleRegistration,
     parseFormId,
     RegistrationForms,
     renderForm,
-    submitStandbyTime
+    submitRegistrationModal
 } from '../src/interactions/registration.ts';
 import { ACCOUNT, GUILD, REGISTRATION, registrationContext, SCRIM, USER } from './fixtures.ts';
 
@@ -20,6 +20,7 @@ function interaction(customId: string, values?: string[], actorId = USER) {
         guildId: GUILD,
         user: { id: actorId },
         id: '970000000000000100',
+        createdTimestamp: Date.parse('2026-11-28T15:07:58Z'),
         values: values ?? [],
         message: { components: [] },
         deferReply: async () => {},
@@ -49,9 +50,27 @@ test('개인 폼은 실행자·서버·만료 시각에 묶인다', () => {
     assert.equal(forms.get(form.id, USER, GUILD), null);
 });
 
-test('개인 입력 변경은 저장하지 않고 제출할 때만 신청한다', async () => {
+function selectedContext() {
+    return registrationContext({
+        registration: {
+            id: REGISTRATION,
+            status: 'selected',
+            riotAccountId: ACCOUNT,
+            positions: ['mid'],
+            availableAt: null
+        }
+    });
+}
+
+function buttonId(replies: unknown[], action: string) {
+    const match = JSON.stringify(replies).match(new RegExp('form:[0-9a-f]{24}:' + action));
+    assert.ok(match);
+    return match[0];
+}
+
+test('개인 입력 변경은 저장하지 않고 제출할 때만 수정한다', async () => {
     const forms = new RegistrationForms();
-    const context = registrationContext();
+    const context = selectedContext();
     const form = forms.create(USER, GUILD, context);
     const calls: BotRegistrationInput[] = [];
     const api = {
@@ -68,12 +87,20 @@ test('개인 입력 변경은 저장하지 않고 제출할 때만 신청한다'
             });
         }
     } as unknown as BotApi;
+    assert.match(JSON.stringify(renderForm(form)), /변경 저장.*"disabled":true/);
+    await handleRegistration(interaction(`form:${form.id}:submit`).value, api, forms);
     await handleRegistration(interaction(`form:${form.id}:positions`, ['bot', 'support']).value, api, forms);
+    assert.match(
+        JSON.stringify(renderForm(form)),
+        /저장됨.*미드.*저장 전.*원딜.*서포터.*변경 저장.*"disabled":false/
+    );
     assert.equal(calls.length, 0);
     const submitted = interaction(`form:${form.id}:submit`);
     await handleRegistration(submitted.value, api, forms);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0]!.action, 'create');
+    assert.equal(calls[0]!.action, 'update');
+    assert.deepEqual(calls[0]!.expectedRegistration, context.registration);
+    assert.doesNotMatch(JSON.stringify(submitted.replies), /저장 전/);
     assert.deepEqual(calls[0]!.positions, ['bot', 'support']);
     assert.match(JSON.stringify(submitted.replies), /대기/);
 });
@@ -99,6 +126,7 @@ test('수정과 철회에는 폼을 열었을 때의 신청 ID를 전달하고 �
                 : original;
         }
     } as unknown as BotApi;
+    await handleRegistration(interaction(`form:${form.id}:positions`, ['top']).value, api, forms);
     await handleRegistration(interaction(`form:${form.id}:submit`).value, api, forms);
     assert.equal(calls[0]!.action, 'update');
     assert.equal(calls[0]!.registrationId, REGISTRATION);
@@ -117,25 +145,17 @@ test('봇 재시작으로 개인 폼이 없어져도 공개 내 신청 버튼에
             calls.push(args);
             return registrationContext();
         },
-        saveRegistration: async () =>
-            registrationContext({
-                registration: {
-                    id: REGISTRATION,
-                    status: 'selected',
-                    riotAccountId: ACCOUNT,
-                    availableAt: null,
-                    positions: ['mid']
-                }
-            })
+        saveRegistration: async () => assert.fail('내 신청 조회는 참가를 생성하지 않는다.')
     } as unknown as BotApi;
-    const reopened = interaction(`registration:${SCRIM}`);
+    const reopened = interaction(`registration-view:${SCRIM}`);
     await handleRegistration(reopened.value, api, forms);
     assert.deepEqual(calls, [[GUILD, SCRIM, USER]]);
-    assert.match(JSON.stringify(reopened.replies), /신청했어요/);
+    assert.match(JSON.stringify(reopened.replies), /신청 전/);
+    assert.doesNotMatch(JSON.stringify(reopened.replies), /:submit/);
     const expired = interaction('form:' + '0'.repeat(24) + ':submit');
     await handleRegistration(expired.value, api, forms);
     assert.match(JSON.stringify(expired.replies), /만료/);
-    assert.match(JSON.stringify(expired.replies), /참가하기를 다시 눌러/);
+    assert.match(JSON.stringify(expired.replies), /내 신청을 다시 열어/);
     assert.equal(calls.length, 1);
 });
 
@@ -147,7 +167,55 @@ test('타인의 폼 요청은 업무 API를 호출하지 않는다', async () =>
     assert.match(JSON.stringify(fake.replies), /만료/);
 });
 
-test('계정 없는 참가자도 버튼 한 번으로 신청하고 이후 상세 신청을 수정한다', async () => {
+function submission(modal: ModalBuilder, positions: string[], availableAt?: string, actorId = USER) {
+    const request = interaction(modal.toJSON().custom_id, undefined, actorId);
+    const value = Object.assign(request.value, {
+        fields: {
+            getStringSelectValues: (id: string) => {
+                assert.equal(id, 'positions');
+                return positions;
+            },
+            getTextInputValue: (id: string) => {
+                assert.equal(id, 'availableAt');
+                assert.ok(availableAt !== undefined);
+                return availableAt;
+            }
+        }
+    }) as unknown as ModalSubmitInteraction;
+    return { value, replies: request.replies };
+}
+
+function modalFrom(replies: unknown[]) {
+    const [modal] = replies;
+    assert.ok(modal instanceof ModalBuilder);
+    assert.doesNotMatch(JSON.stringify(modal.toJSON()), /계정|account|Player#KR1/i);
+    return modal;
+}
+
+function positionField(modal: ModalBuilder) {
+    const field = modal.toJSON().components.at(-1);
+    assert.ok(field?.type === ComponentType.Label && field.component.type === ComponentType.StringSelect);
+    assert.equal(field.label, '희망 포지션');
+    const menu = field.component;
+    assert.equal(menu.custom_id, 'positions');
+    assert.equal(menu.placeholder, '상관없음');
+    assert.equal(menu.required, false);
+    assert.equal(menu.min_values, 0);
+    assert.equal(menu.max_values, 5);
+    assert.deepEqual(
+        menu.options.map((option) => option.value),
+        ['top', 'jungle', 'mid', 'bot', 'support']
+    );
+    return menu.options.filter((option) => option.default).map((option) => option.value);
+}
+
+async function openApplication(api: BotApi, forms: RegistrationForms, standby = false) {
+    const open = interaction(standby ? `registration-standby:${SCRIM}:${start}` : `registration:${SCRIM}`);
+    await handleRegistration(open.value, api, forms);
+    return modalFrom(open.replies);
+}
+
+test('일반 참가는 모달을 닫으면 저장하지 않고, 계정 없는 참가자는 선택 없이 제출할 수 있다', async () => {
     const forms = new RegistrationForms();
     const calls: BotRegistrationInput[] = [];
     let context = registrationContext({ accounts: [] });
@@ -168,13 +236,18 @@ test('계정 없는 참가자도 버튼 한 번으로 신청하고 이후 상세
             return context;
         }
     } as unknown as BotApi;
-    const opened = interaction(`registration:${SCRIM}`);
-    await handleRegistration(opened.value, api, forms);
+    const modal = await openApplication(api, forms);
+    assert.equal(modal.toJSON().components.length, 1);
+    assert.deepEqual(positionField(modal), []);
+    assert.equal(calls.length, 0);
+    const submitted = submission(modal, []);
+    await submitRegistrationModal(submitted.value, api, forms);
     assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.action, 'create');
     assert.equal(calls[0]!.riotAccountId, null);
-    assert.equal(calls[0]!.positions?.length, 5);
-    assert.match(JSON.stringify(opened.replies), /수정하기/);
-    assert.doesNotMatch(JSON.stringify(opened.replies), /https?:|auth\/discord/);
+    assert.deepEqual(calls[0]!.positions, ['top', 'jungle', 'mid', 'bot', 'support']);
+    assert.match(JSON.stringify(submitted.replies), /신청 완료.*선발.*포지션 무관.*내 신청/);
+    assert.doesNotMatch(JSON.stringify(submitted.replies), /계정|account|https?:|auth\/discord/);
     await handleRegistration(interaction(`registration:${SCRIM}`).value, api, forms);
     assert.equal(calls.length, 1);
 });
@@ -197,6 +270,7 @@ test('계정이 25개를 넘어도 페이지별로 모두 선택할 수 있다',
         USER,
         GUILD,
         registrationContext({
+            registration: selectedContext().registration,
             accounts: Array.from({ length: 26 }, (_, index) => ({
                 id: 'account-' + index,
                 label: 'Player' + index,
@@ -218,42 +292,19 @@ test('계정이 25개를 넘어도 페이지별로 모두 선택할 수 있다',
 const scheduledAt = '2099-02-28T14:45:00.000Z';
 const start = Date.parse(scheduledAt);
 
-function standbyModal(availableAt: string, startTime = start) {
-    const request = interaction(`standby-time:${SCRIM}:${startTime}`);
-    const value = Object.assign(request.value, {
-        fields: {
-            getTextInputValue: (id: string) => {
-                assert.equal(id, 'availableAt');
-                return availableAt;
-            }
-        }
-    }) as unknown as ModalSubmitInteraction;
-    return { value, replies: request.replies };
-}
-
-test('새 공지와 기존 공지 모두 버튼을 누른 한국 시각을 필수 입력칸 하나에 미리 채운다', async () => {
+test('새 공지와 기존 공지 모두 한국 시각과 동일한 희망 포지션 메뉴만 제공한다', async () => {
     for (const suffix of [':' + start, '']) {
         const open = interaction(`registration-standby:${SCRIM}${suffix}`);
-        Object.assign(open.value, {
-            createdTimestamp: Date.parse('2026-11-28T15:07:58Z'),
-            message: {
-                components: [
-                    {
-                        type: 17,
-                        components: [{ type: 10, content: `## 내전\n<t:${start / 1000}:F>\n모집 중` }]
-                    }
-                ]
-            }
-        });
-        await handleRegistration(open.value, {} as BotApi, new RegistrationForms());
-        const [modal] = open.replies;
-        assert.ok(modal instanceof ModalBuilder);
+        const api = { registration: async () => registrationContext() } as unknown as BotApi;
+        await handleRegistration(open.value, api, new RegistrationForms());
+        const modal = modalFrom(open.replies);
         const { components } = modal.toJSON();
-        assert.equal(components.length, 1);
+        assert.equal(components.length, 2);
+        assert.deepEqual(positionField(modal), []);
         const [label] = components;
         assert.ok(label?.type === ComponentType.Label);
         assert.match(label.description!, /2099-02-28 23:45/);
-        assert.match(label.description!, /대기 명단.*합류 시각부터 선발 자리가 비면 자동으로 이동/);
+        assert.match(label.description!, /12일 23시 → 13일 00시.*합류 시각부터.*자동 이동/);
         assert.ok(label.component.type === ComponentType.TextInput);
         assert.equal(label.component.custom_id, 'availableAt');
         assert.equal(label.component.required, true);
@@ -279,12 +330,29 @@ test('신규·기존 신청 모두 사용자가 고친 한국 날짜와 시각�
             saveRegistration: async (_guild: string, _scrim: string, input: BotRegistrationInput) => {
                 calls.push(input);
                 return registrationContext({
-                    registration: { ...registration, status: 'standby', availableAt }
+                    registration: {
+                        ...registration,
+                        status: 'standby',
+                        positions: input.positions!,
+                        availableAt
+                    }
                 });
             }
         } as unknown as BotApi;
-        const submitted = standbyModal(inputTime);
-        await submitStandbyTime(submitted.value, api);
+        const forms = new RegistrationForms();
+        const modal = await openApplication(api, forms, true);
+        assert.deepEqual(positionField(modal), existing ? ['mid'] : []);
+        const positions = ['top', 'jungle'];
+        const submitted = submission(modal, positions, inputTime);
+        await submitRegistrationModal(submitted.value, api, forms);
+        let result = submitted.replies;
+        if (existing) {
+            assert.equal(calls.length, 0);
+            assert.match(JSON.stringify(result), /탑 \/ 정글.*선발 자리를 반납/);
+            const confirm = interaction(buttonId(result, 'confirm'));
+            await handleRegistration(confirm.value, api, forms);
+            result = confirm.replies;
+        }
         assert.deepEqual(calls, [
             {
                 action: 'standby',
@@ -292,12 +360,14 @@ test('신규·기존 신청 모두 사용자가 고친 한국 날짜와 시각�
                 interactionId: submitted.value.id,
                 expectedScheduledAt: scheduledAt,
                 availableAt,
+                positions,
                 ...(existing
-                    ? { registrationId: REGISTRATION }
-                    : { riotAccountId: ACCOUNT, positions: ['top', 'jungle', 'mid', 'bot', 'support'] })
+                    ? { registrationId: REGISTRATION, expectedRegistration: registration }
+                    : { riotAccountId: ACCOUNT })
             }
         ]);
-        assert.match(JSON.stringify(submitted.replies), /합류 가능 · 선발 대기 중/);
+        assert.match(JSON.stringify(result), /합류 가능 · 선발 대기 중.*탑 \/ 정글/);
+        assert.doesNotMatch(JSON.stringify(result), /계정|Player#KR1|account/);
     }
 });
 
@@ -313,11 +383,32 @@ test('빈 값·형식 오류·과거·예정 시작 이하·일정 변경은 저
         ['2099-03-01 00:15', scheduledAt, Date.parse(old), /시각이 변경/],
         ['2099-03-01 00:15', null, start, /정해지면/]
     ] as const) {
+        let lookups = 0;
+        let saves = 0;
         const api = {
-            registration: async () => registrationContext({ scheduledAt: scheduled })
+            registration: async () =>
+                registrationContext({
+                    scheduledAt: lookups++ === 0 ? new Date(shown).toISOString() : scheduled
+                }),
+            saveRegistration: async () => {
+                saves++;
+                throw new BotApiError(409, 'CONFLICT', '일정 변경');
+            }
         } as unknown as BotApi;
-        const submitted = standbyModal(inputTime, shown);
-        await submitStandbyTime(submitted.value, api);
+        const forms = new RegistrationForms();
+        const submitted = submission(await openApplication(api, forms, true), ['mid'], inputTime);
+        await submitRegistrationModal(submitted.value, api, forms);
+        assert.equal(saves, scheduled === new Date(shown).toISOString() ? 0 : 1);
+        if (scheduled && inputTime) {
+            const retry = interaction(buttonId(submitted.replies, 'apply'));
+            await handleRegistration(retry.value, api, forms);
+            const retryModal = modalFrom(retry.replies);
+            assert.deepEqual(positionField(retryModal), ['mid']);
+            const modal = retryModal.toJSON();
+            const field = modal.components[0]!;
+            assert.ok(field.type === ComponentType.Label && field.component.type === ComponentType.TextInput);
+            assert.equal(field.component.value, inputTime);
+        }
         const result = JSON.stringify(submitted.replies);
         assert.match(result, error);
         assert.equal(result.includes('합류 시각 입력'), scheduled !== null);
@@ -342,7 +433,7 @@ test('참가 버튼은 기존 대기자를 승격하지 않고 본인 신청 화
         assert.match(reply, availableAt ? /2099-03-01 00:15 KST/ : /수동 배정 대기/);
         // 저장 API 없이 화면만 열고, 포지션 수정과 철회를 제공한다.
         assert.match(reply, /form:[0-9a-f]{24}:positions/);
-        assert.match(reply, /수정하기/);
+        assert.match(reply, /변경 저장/);
         assert.match(reply, /form:[0-9a-f]{24}:withdraw/);
     }
 });
@@ -370,8 +461,8 @@ test('모집 마감·미신청 철회·동일 대기는 쓰기 없이 상태를 
     const request = interaction(`registration-withdraw:${SCRIM}`);
     await handleRegistration(request.value, api, new RegistrationForms());
     assert.match(JSON.stringify(request.replies), /마감/);
-    const submitted = standbyModal('');
-    await submitStandbyTime(submitted.value, api);
+    const submitted = interaction(`registration-standby:${SCRIM}:${start}`);
+    await handleRegistration(submitted.value, api, new RegistrationForms());
     assert.match(JSON.stringify(submitted.replies), /마감/);
     context = registrationContext();
     await handleRegistration(
@@ -389,13 +480,14 @@ test('모집 마감·미신청 철회·동일 대기는 쓰기 없이 상태를 
         }
     });
     context.registration!.availableAt = new Date(start + 30 * 60_000).toISOString();
-    const repeat = standbyModal('2099-03-01 00:15');
-    await submitStandbyTime(repeat.value, api);
+    const forms = new RegistrationForms();
+    const repeat = submission(await openApplication(api, forms, true), ['mid'], '2099-03-01 00:15');
+    await submitRegistrationModal(repeat.value, api, forms);
     assert.match(JSON.stringify(repeat.replies), /현재 상태/);
     assert.equal(calls, 0);
 });
 
-test('공개 철회 버튼은 기존 신청 ID로 즉시 취소한다', async () => {
+test('이전 공개 글의 취소도 개인 확인을 거친 뒤 기존 신청 ID로 취소한다', async () => {
     const current = registrationContext({
         registration: {
             id: REGISTRATION,
@@ -414,14 +506,201 @@ test('공개 철회 버튼은 기존 신청 ID로 즉시 취소한다', async ()
         }
     } as unknown as BotApi;
     const cancel = interaction(`registration-withdraw:${SCRIM}`);
-    await handleRegistration(cancel.value, api, new RegistrationForms());
+    const forms = new RegistrationForms();
+    await handleRegistration(cancel.value, api, forms);
+    assert.equal(calls.length, 0);
+    assert.match(JSON.stringify(cancel.replies), /대기 명단에서 빠져요/);
+    const confirm = interaction(buttonId(cancel.replies, 'confirm'));
+    await handleRegistration(confirm.value, api, forms);
     assert.deepEqual(calls, [
         {
             actorId: USER,
             interactionId: cancel.value.id,
             action: 'withdraw',
+            expectedRegistration: current.registration,
             registrationId: REGISTRATION
         }
     ]);
-    assert.match(JSON.stringify(cancel.replies), /참가를 취소했어요/);
+    assert.match(JSON.stringify(confirm.replies), /참가를 취소했어요/);
+});
+
+test('이전 창과 대기 전환 취소는 선발자의 저장 내용을 바꾸지 않는다', async () => {
+    const forms = new RegistrationForms();
+    const old = forms.create(USER, GUILD, selectedContext());
+    let calls = 0;
+    const api = {
+        registration: async () => selectedContext(),
+        saveRegistration: async () => {
+            calls++;
+        }
+    } as unknown as BotApi;
+    const time = submission(await openApplication(api, forms, true), ['jungle'], '2099-03-01 01:00');
+    await submitRegistrationModal(time.value, api, forms);
+    const expired = interaction(`form:${old.id}:submit`);
+    await handleRegistration(expired.value, api, forms);
+    assert.match(JSON.stringify(expired.replies), /만료/);
+    const cancel = interaction(buttonId(time.replies, 'cancel'));
+    await handleRegistration(cancel.value, api, forms);
+    assert.match(JSON.stringify(cancel.replies), /선발/);
+    await handleRegistration(interaction(buttonId(time.replies, 'confirm')).value, api, forms);
+    assert.equal(calls, 0);
+});
+
+test('취소 저장 후 응답이 유실돼도 내 신청 확인은 재신청하지 않는다', async () => {
+    const forms = new RegistrationForms();
+    let context = selectedContext();
+    const form = forms.create(USER, GUILD, context);
+    let calls = 0;
+    const api = {
+        registration: async () => context,
+        saveRegistration: async () => {
+            calls++;
+            context = registrationContext({
+                registration: { ...context.registration!, status: 'withdrawn' }
+            });
+            throw new Error('연결 종료');
+        }
+    } as unknown as BotApi;
+    await handleRegistration(interaction(`form:${form.id}:withdraw`).value, api, forms);
+    const confirm = interaction(`form:${form.id}:confirm`);
+    await handleRegistration(confirm.value, api, forms);
+    assert.match(JSON.stringify(confirm.replies), /저장 결과.*registration-view:.*내 신청 확인/);
+    const check = interaction(`registration-view:${SCRIM}`);
+    await handleRegistration(check.value, api, forms);
+    assert.match(JSON.stringify(check.replies), /참가 취소/);
+    assert.doesNotMatch(JSON.stringify(check.replies), /:submit/);
+    assert.equal(calls, 1);
+});
+
+test('마감된 대기자는 합류 시각 자동 이동 종료와 재개 시 재지정 안내만 확인한다', () => {
+    const form = new RegistrationForms().create(
+        USER,
+        GUILD,
+        registrationContext({
+            canEdit: false,
+            status: 'preparing',
+            registration: { ...selectedContext().registration!, status: 'standby' }
+        })
+    );
+    const reply = renderForm(form);
+    assert.match(JSON.stringify(reply), /자동 이동 종료.*합류 시각을 다시/);
+    assert.equal(reply.components.length, 1);
+});
+
+test('일반 참가와 늦은 합류의 기본값·복수 선택·대표 계정 자동 사용 규칙이 같다', async () => {
+    const all = ['top', 'jungle', 'mid', 'bot', 'support'];
+    for (const standby of [false, true]) {
+        for (const chosen of [[], ['jungle', 'support'], all.toReversed()]) {
+            const context = registrationContext();
+            context.accounts.unshift({ id: 'other', label: 'Other#KR1', isPrimary: false });
+            const calls: BotRegistrationInput[] = [];
+            const api = {
+                registration: async () => context,
+                saveRegistration: async (_guild: string, _scrim: string, input: BotRegistrationInput) => {
+                    calls.push(input);
+                    return registrationContext({
+                        registration: {
+                            ...selectedContext().registration!,
+                            status: standby ? 'standby' : 'selected',
+                            positions: input.positions!,
+                            availableAt: input.availableAt ?? null
+                        }
+                    });
+                }
+            } as unknown as BotApi;
+            const forms = new RegistrationForms();
+            const modal = await openApplication(api, forms, standby);
+            assert.deepEqual(positionField(modal), []);
+            assert.equal(calls.length, 0);
+            const submit = submission(modal, chosen, standby ? '2099-03-01 01:00' : undefined);
+            await submitRegistrationModal(submit.value, api, forms);
+            assert.equal(calls.length, 1);
+            assert.equal(calls[0]!.action, standby ? 'standby' : 'create');
+            assert.deepEqual(calls[0]!.positions, chosen.length === 2 ? chosen : all);
+            assert.equal(calls[0]!.riotAccountId, ACCOUNT);
+            assert.doesNotMatch(JSON.stringify(submit.replies), /계정|account|#KR1/);
+        }
+    }
+});
+
+test('새 신청 모달을 열면 이전 모달과 다른 멤버의 제출을 거절하고 중복 제출을 막는다', async () => {
+    const forms = new RegistrationForms();
+    const current = selectedContext();
+    const original = registrationContext({ registration: { ...current.registration!, status: 'withdrawn' } });
+    let calls = 0;
+    const api = {
+        registration: async () => original,
+        saveRegistration: async () => {
+            calls++;
+            return current;
+        }
+    } as unknown as BotApi;
+    const old = await openApplication(api, forms);
+    const modal = await openApplication(api, forms);
+    assert.deepEqual(positionField(modal), ['mid']);
+    for (const stale of [
+        submission(old, ['top']),
+        submission(modal, ['top'], undefined, '970000000000000099')
+    ]) {
+        await submitRegistrationModal(stale.value, api, forms);
+        assert.match(JSON.stringify(stale.replies), /만료/);
+    }
+    assert.equal(calls, 0);
+    await Promise.all(
+        [1, 2].map(() => submitRegistrationModal(submission(modal, ['mid']).value, api, forms))
+    );
+    assert.equal(calls, 1);
+});
+
+test('대기자가 합류 시각은 그대로 두고 포지션만 바꿀 때도 계정은 그대로 둔다', async () => {
+    const forms = new RegistrationForms();
+    const current = registrationContext({
+        registration: {
+            ...selectedContext().registration!,
+            status: 'standby',
+            riotAccountId: null,
+            availableAt: '2099-02-28T15:15:00.000Z'
+        }
+    });
+    const calls: BotRegistrationInput[] = [];
+    const api = {
+        registration: async () => current,
+        saveRegistration: async (_guild: string, _scrim: string, input: BotRegistrationInput) => {
+            calls.push(input);
+            return registrationContext({
+                registration: { ...current.registration!, positions: input.positions! }
+            });
+        }
+    } as unknown as BotApi;
+    const modal = await openApplication(api, forms, true);
+    assert.deepEqual(positionField(modal), ['mid']);
+    const submit = submission(modal, ['bot', 'support'], '2099-03-01 00:15');
+    await submitRegistrationModal(submit.value, api, forms);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]!.expectedRegistration, current.registration);
+    assert.deepEqual(calls[0]!.positions, ['bot', 'support']);
+    assert.equal(calls[0]!.riotAccountId, undefined);
+    assert.match(JSON.stringify(submit.replies), /원딜 \/ 서포터/);
+});
+
+test('신청 조회가 지연되면 먼저 개인 응답을 예약하고 이어서 모달을 연다', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let release!: (value: ReturnType<typeof registrationContext>) => void;
+    const waiting = new Promise<ReturnType<typeof registrationContext>>((resolve) => {
+        release = resolve;
+    });
+    const api = { registration: async () => waiting } as unknown as BotApi;
+    const forms = new RegistrationForms();
+    const open = interaction(`registration:${SCRIM}`);
+    const deferred = t.mock.fn(async () => {});
+    Object.assign(open.value, { deferReply: deferred });
+    const pending = handleRegistration(open.value, api, forms);
+    t.mock.timers.tick(1500);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(deferred.mock.callCount(), 1);
+    release(registrationContext());
+    await pending;
+    const next = interaction(buttonId(open.replies, 'apply'));
+    await handleRegistration(next.value, api, forms);
+    assert.deepEqual(positionField(modalFrom(next.replies)), []);
 });

@@ -103,6 +103,30 @@ export function formatMmr(value: number | null) {
 
 export type AuctionStatus = (typeof auctionStatus.enumValues)[number];
 
+export type AuctionLanes = {
+    mainLane: LolPosition | null;
+    // 시즌·사용자를 확인할 수 없을 때만 null이다. 기록이 없는 참가자는 각 포지션이 0이다.
+    laneGames: Record<LolPosition, number> | null;
+};
+
+export type AuctionPlayer = FormationPlayer & AuctionLanes;
+
+// 주력 위치와 MMR을 한 쌍으로 고른다. 전 포지션 선택은 첫 희망이 없는 신청이다.
+export function auctionPosition(player: AuctionPlayer) {
+    const { mainLane, positions } = player;
+    const anyLane = positions.length === LANES.length;
+    const lane = mainLane ?? (player.laneGames && !anyLane ? positions[0] : null);
+    if (!lane) {
+        return {
+            lane: null,
+            label: player.laneGames && anyLane ? '포지션 무관' : '포지션 미확인',
+            mmr: null
+        };
+    }
+    const name = POSITIONS.find((position) => position.key === lane)!.text;
+    return { lane, label: `${mainLane ? '주력' : '희망'} ${name}`, mmr: player.mmr[lane] };
+}
+
 // 팀원이 들어온 경로다. 0점 낙찰(auction, price 0)과 가격 없는 수동 배치(manual)를 구분한다.
 export type AcquisitionVia = 'captain' | 'auction' | 'manual';
 
@@ -112,7 +136,7 @@ export type AuctionTeamView = {
     captainId: string | null;
     startPoints: number;
     remainingPoints: number;
-    members: { player: FormationPlayer; via: AcquisitionVia; price: number | null }[];
+    members: { player: AuctionPlayer; via: AcquisitionVia; price: number | null }[];
 };
 
 // 경매 기록 한 줄. 되돌린 기록은 지우지 않고 voided로 남긴다.
@@ -134,13 +158,13 @@ export type AuctionView = {
     captainRecords?: Record<string, CaptainRecord>;
     teams: AuctionTeamView[];
     // 준비 단계에서 팀장 후보로 고를 선발 참가자 전체다.
-    players: FormationPlayer[];
-    openLot: FormationPlayer | null;
+    players: AuctionPlayer[];
+    openLot: AuctionPlayer | null;
     openLotId?: string | null;
     openPriceHistory: { average: number; count: number } | null;
     // 열람용 이름순 명단이다. 실제 호명 순서는 서버에만 보관한다.
-    queue: FormationPlayer[];
-    unsold: FormationPlayer[];
+    queue: AuctionPlayer[];
+    unsold: AuctionPlayer[];
     history: AuctionHistoryEntry[];
     // 현재 후보의 상세 보기다. 후보가 없으면 null이다.
     openProfile: TargetProfile | null;
@@ -210,11 +234,9 @@ export function formatSoloRank({ tier, rank, leaguePoints }: AuctionRank) {
 }
 
 // 경매 현재 후보의 상세 보기다.
-export type TargetProfile = {
+export type TargetProfile = AuctionLanes & {
     summary: { games: number; wins: number; losses: number } | null;
-    mainLane: LolPosition | null;
     championRecords: { champion: ChampionRef; games: number; wins: number }[];
-    laneGames: Record<LolPosition, number> | null;
     preferredChampions: ChampionRef[];
     preferredChampionPosition?: LolPosition | null;
     recentGames: {

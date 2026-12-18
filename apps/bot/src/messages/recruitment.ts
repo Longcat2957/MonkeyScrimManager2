@@ -1,14 +1,14 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags } from 'discord.js';
 import type { BotPublication } from '../../../../shared/bot-api.js';
 import { card, CARD_COLORS, label, preferredPositionLabel, publicationUrl, STATUSES } from './shared.js';
-import { standbyButton } from './standby.js';
+import { standbyButton, viewRegistrationButton } from './registration.js';
 
 export function renderRecruitment(publication: BotPublication, origin: URL) {
     const data = publication.data;
     const date = data.scheduledAt
         ? `<t:${Math.floor(Date.parse(data.scheduledAt) / 1000)}:F>`
         : data.status === 'recruit'
-          ? '일정 미정 · 시작 시각이 정해지면 대기 신청 가능'
+          ? '일정 미정 · 시작 시각 확정 후 늦은 합류 신청 가능'
           : '일정 미정';
     const selected = data.participants.filter((player) => player.status === 'selected');
     const standby = data.participants.filter((player) => player.status === 'standby');
@@ -33,41 +33,47 @@ export function renderRecruitment(publication: BotPublication, origin: URL) {
         ended_early: CARD_COLORS.warning,
         cancelled: CARD_COLORS.error
     };
-    const controls = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-            .setCustomId(`registration:${publication.scrimId}`)
-            .setLabel('참가하기')
-            .setStyle(ButtonStyle.Primary)
-            .setDisabled(data.status !== 'recruit'),
-        standbyButton(publication.scrimId, data.scheduledAt).setDisabled(
-            !data.scheduledAt || data.status !== 'recruit'
-        ),
-        new ButtonBuilder()
-            .setCustomId(`registration-withdraw:${publication.scrimId}`)
-            .setLabel('참가 취소')
-            .setStyle(ButtonStyle.Danger)
-            .setDisabled(data.status !== 'recruit')
-    );
+    const open = data.status === 'recruit';
+    const selectedFull = data.selected >= data.teamCount * 5;
+    const full = selectedFull && data.selected + data.standby >= data.capacity;
+    const controls = new ActionRowBuilder<ButtonBuilder>();
+    if (open) {
+        controls.addComponents(
+            new ButtonBuilder()
+                .setCustomId(`registration:${publication.scrimId}`)
+                .setLabel(full ? '신청 정원 마감' : selectedFull ? '일반 참가 · 수동 대기' : '참가하기')
+                .setStyle(ButtonStyle.Primary)
+                .setDisabled(full),
+            standbyButton(publication.scrimId, data.scheduledAt)
+                .setLabel(full ? '합류 시각 변경' : '늦게 합류 · 시각 변경')
+                .setDisabled(!data.scheduledAt)
+        );
+    }
+    controls.addComponents(viewRegistrationButton(publication.scrimId));
     const navigation = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder()
             .setLabel('웹에서 내전 보기')
             .setURL(publicationUrl(origin, publication))
-            .setStyle(ButtonStyle.Link),
-        new ButtonBuilder()
-            .setCustomId(`manual-registration:open:${publication.scrimId}`)
-            .setLabel('참가자 추가')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(data.status !== 'recruit')
+            .setStyle(ButtonStyle.Link)
     );
+    if (open)
+        navigation.addComponents(
+            new ButtonBuilder()
+                .setCustomId(`manual-registration:open:${publication.scrimId}`)
+                .setLabel('운영자 · 참가자 추가')
+                .setStyle(ButtonStyle.Secondary)
+        );
+    const summary =
+        `${heading} · 선발 ${data.selected}/${data.teamCount * 5} · 대기 ${data.standby}명` +
+        (open ? '' : ' · 모집 마감으로 대기자 자동 이동 종료');
     return {
         flags: MessageFlags.IsComponentsV2 as const,
         components: [
-            card(
-                heading,
-                `### 선발 ${data.selected}/${data.teamCount * 5}\n${roster(selected)}`,
-                `### 대기 ${data.standby}명\n${roster(standby)}`
-            ).setAccentColor(colors[data.status]),
+            card(summary).setAccentColor(colors[data.status]),
             controls,
+            card(`### 선발\n${roster(selected)}`, `### 대기 · 신청순\n${roster(standby)}`).setAccentColor(
+                colors[data.status]
+            ),
             navigation
         ],
         allowedMentions: { parse: [] as never[] }

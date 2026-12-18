@@ -46,15 +46,10 @@ test('모집 공지는 저장된 한국 자정 이후의 시각을 표시하고 
     }
 });
 
-test('선발 정원이 차도 신청할 수 있고 모집 마감 후에는 웹 링크만 활성화한다', () => {
+test('선발 만석은 수동 대기를 안내하고 모집 마감 후에는 내 신청과 웹 링크만 남긴다', () => {
     const job = publication();
     job.data.selected = 10;
-    const actions = [
-        'registration',
-        'registration-standby',
-        'registration-withdraw',
-        'manual-registration:open'
-    ];
+    const actions = ['registration', 'registration-standby', 'registration-view', 'manual-registration:open'];
     for (const closed of [false, true]) {
         job.data.status = closed ? 'preparing' : 'recruit';
         const value = renderRecruitment(job, origin);
@@ -66,7 +61,7 @@ test('선발 정원이 차도 신청할 수 있고 모집 마감 후에는 웹 �
         const controls = buttons.filter((button) => button.custom_id);
         assert.deepEqual(
             controls.map((button) => button.custom_id).sort(),
-            actions
+            (closed ? ['registration-view'] : actions)
                 .map(
                     (action) =>
                         `${action}:${job.scrimId}` +
@@ -74,12 +69,17 @@ test('선발 정원이 차도 신청할 수 있고 모집 마감 후에는 웹 �
                 )
                 .sort()
         );
-        assert.ok(controls.every((button) => Boolean(button.disabled) === closed));
-        assert.equal(
-            controls.find((button) => button.custom_id?.startsWith('registration-standby:'))?.label,
-            '대기 신청 / 시각 변경'
+        assert.ok(controls.every((button) => !button.disabled));
+        assert.ok(
+            parts.findIndex((part) => part.label === '내 신청') <
+                parts.findIndex((part) => part.content?.includes('### 선발'))
         );
-        if (!closed) {
+        if (closed) {
+            assert.match(JSON.stringify(value), /자동 이동 종료/);
+        } else {
+            assert.equal(controls[0]!.label, '일반 참가 · 수동 대기');
+            assert.equal(controls[1]!.label, '늦게 합류 · 시각 변경');
+            assert.match(JSON.stringify(value), /신청순/);
             const text = parts.map((part) => part.content).join('\n');
             assert.match(text, /모집 중/);
             assert.match(text, /선발 10\/10/);
@@ -260,4 +260,25 @@ test('엔트리는 확정 팀원과 실제 저장된 포지션만 표시한다',
     assert.match(json, /웹에서 대진 보기/);
     assert.match(json, /원딜/);
     assert.doesNotMatch(json, /BLUE|RED|픽\/밴/);
+});
+
+test('선발과 대기 모두 만석이어도 기존 신청을 확인하고 합류 시각을 바꿀 수 있다', () => {
+    const job = publication();
+    job.data.selected = 10;
+    job.data.standby = 2;
+    const parts = messageComponents(
+        renderRecruitment(job, origin).components.map((component) => component.toJSON())
+    );
+    assert.equal(parts.find((part) => part.custom_id === 'registration:' + job.scrimId)?.disabled, true);
+    for (const label of ['내 신청', '합류 시각 변경'])
+        assert.ok(parts.some((part) => part.label === label && !part.disabled));
+});
+
+test('참가 DM은 서버·일정 미정을 표시하고 경매 팀 구성은 경기 출전 확정과 구분한다', () => {
+    const job = publication();
+    job.data.guildName = '첫 서버';
+    job.data.scheduledAt = null;
+    job.data.formationMethod = 'auction';
+    assert.match(JSON.stringify(renderConfirmation(job, origin)), /첫 서버.*금요일 내전.*일정 미정/);
+    assert.match(JSON.stringify(renderEntry(job, origin)), /경매 팀 구성 확정.*경기별로 확정/);
 });

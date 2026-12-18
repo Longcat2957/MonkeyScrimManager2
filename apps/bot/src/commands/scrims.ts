@@ -16,28 +16,32 @@ export async function handleCommand(interaction: ChatInputCommandInteraction, ap
     const actorId = interaction.user.id;
     if (interaction.commandName === '내전목록') {
         await interaction.editReply({
-            ...notice('이 서버의 내전 목록을 확인하세요.'),
+            flags: MessageFlags.IsComponentsV2,
             components: [linkRow('웹에서 내전 목록 보기', webUrl(origin, `/g/${guildId}/scrims`))]
         });
     } else if (interaction.commandName === '초기설정') {
         const result = await api.initialize(guildId, actorId, interaction.id);
+        const channel = result.recruitmentChannelId;
+        const manage = new ButtonBuilder()
+            .setLabel('웹에서 서버 관리')
+            .setURL(webUrl(origin, `/g/${guildId}/admin`))
+            .setStyle(ButtonStyle.Link);
+        const create = new ButtonBuilder()
+            .setCustomId('scrim-create:open')
+            .setLabel('내전 만들기')
+            .setStyle(channel ? ButtonStyle.Primary : ButtonStyle.Secondary);
         await interaction.editReply({
             flags: MessageFlags.IsComponentsV2,
             components: [
                 card(
                     '## 서버 준비 완료',
                     `일반 멤버 **${result.membersSynced}명**을 등록·갱신했어요.`,
-                    '게시 채널과 운영자 역할은 서버 관리에서 설정해 주세요.'
+                    channel
+                        ? `모집 글을 <#${channel}>에 게시해요.`
+                        : '모집 채널이 없어요. 서버 관리에서 채널을 지정해야 Discord에 모집 글이 올라가요.'
                 ),
                 new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId('scrim-create:open')
-                        .setLabel('내전 만들기')
-                        .setStyle(ButtonStyle.Primary),
-                    new ButtonBuilder()
-                        .setLabel('웹에서 서버 관리')
-                        .setURL(webUrl(origin, `/g/${guildId}/admin`))
-                        .setStyle(ButtonStyle.Link)
+                    channel ? [create, manage] : [manage, create]
                 )
             ],
             allowedMentions: { parse: [] }

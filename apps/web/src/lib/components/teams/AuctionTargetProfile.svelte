@@ -97,7 +97,7 @@
         <section class="flex flex-col gap-2">
             {@render heading(
                 '포지션별 MMR',
-                profile.summary.games ? `주력 포지션 ${laneText(profile.mainLane)}` : undefined
+                profile.mainLane ? `주력 포지션 ${laneText(profile.mainLane)}` : undefined
             )}
             <table class="w-full text-right text-sm">
                 <thead class="border-b border-line bg-surface-2 text-xs text-muted">

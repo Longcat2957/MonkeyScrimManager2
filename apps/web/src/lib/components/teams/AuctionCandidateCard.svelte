@@ -3,14 +3,14 @@
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
-    import { POSITIONS } from '#lib/features/labels.ts';
     import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
+        auctionPosition,
         formatMmr,
         formatSoloRank,
         winRate,
         type AuctionView,
-        type FormationPlayer
+        type AuctionPlayer
     } from '#lib/features/scrims/formation.ts';
     import AuctionTargetProfile from './AuctionTargetProfile.svelte';
     import type { DragState } from './drag.svelte.ts';
@@ -28,7 +28,7 @@
         entrance,
         height = $bindable(0)
     }: {
-        player: FormationPlayer;
+        player: AuctionPlayer;
         profile: AuctionView['openProfile'];
         now: number;
         price: AuctionView['openPriceHistory'];
@@ -50,8 +50,7 @@
     let flipped = $state(false);
     let card: HTMLDivElement;
     let turn: Animation | undefined;
-    const lane = $derived(player.positions[0] ?? profile?.mainLane);
-    const laneName = $derived(POSITIONS.find((position) => position.key === lane)?.text);
+    const position = $derived(auctionPosition(player));
     const points = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
 
     // 카드 전체가 세로축으로 뒤집힌다. 회전은 다른 모션보다 빠르게(약 0.5초) 끝낸다. 옆면이 되는 순간 앞·뒷면을 바꾸고 나머지 반을 돌아 정면으로 온다.
@@ -144,10 +143,8 @@
                         <div class="badges flex flex-wrap items-center gap-1.5 text-xs font-semibold">
                             {#if retry}<span class="text-nexus">재경매</span>{/if}
                             <span class="inline-flex items-center gap-1 text-role-gold">
-                                {#if lane}<PositionIcon position={lane} size="sm" />{player.positions.length
-                                        ? '희망'
-                                        : '주력'}
-                                    {laneName}{:else}포지션 미확인{/if}
+                                {#if position.lane}<PositionIcon position={position.lane} size="sm" />{/if}
+                                {position.label}
                             </span>
                         </div>
                         {#if profile?.riot?.pending}
@@ -177,7 +174,7 @@
                 <dl class="stats flex divide-x divide-line-strong border-t border-line pt-3 tabular-nums">
                     <div>
                         <dt>MMR</dt>
-                        <dd>{formatMmr(lane ? player.mmr[lane] : null)}</dd>
+                        <dd>{formatMmr(position.mmr)}</dd>
                     </div>
                     {#if profile?.summary?.games}
                         <div>

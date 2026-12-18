@@ -25,7 +25,7 @@ function installProbe(motion: Motion) {
     new PerformanceObserver((list) => tasks.push(...list.getEntries())).observe({ type: 'longtask' });
     const selectors: Record<Scenario, string> = {
         P01: '[aria-labelledby="scrim-list"]',
-        P02: '[aria-label="선발 희망 포지션 분포"]',
+        P02: '[data-scrim-board] #participants',
         P03: '[aria-labelledby="manual-formation"]',
         P04: '[aria-labelledby="bracket-board"]',
         P05: '[data-scrim-board] h2',

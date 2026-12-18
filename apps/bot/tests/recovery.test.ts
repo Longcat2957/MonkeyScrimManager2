@@ -59,6 +59,7 @@ function request(
         values: options.values ?? [],
         fields: { getTextInputValue: () => options.text ?? '' },
         isStringSelectMenu: () => options.values !== undefined,
+        isFromMessage: () => true,
         deferReply: async (flags: unknown) => {
             assert.deepEqual(flags, { flags: MessageFlags.Ephemeral });
         },
@@ -194,7 +195,9 @@ test('기존 글 입력창은 선택한 작업에 묶이고 Discord 메시지 �
     assert.equal(calls.length, 0);
     form.selectedId = publicationId;
     const link = `https://discord.com/channels/${GUILD}/${channelId}/${messageId}`;
-    await submitRecoveryModal(request(customId, { text: link }).modal, api, forms);
+    const reopened = request(`publication-recovery:${form.id}:message`);
+    await handleRecoveryComponent(reopened.component, api, forms);
+    await submitRecoveryModal(request(reopened.modals[0]!.data.custom_id!, { text: link }).modal, api, forms);
     assert.deepEqual(calls, [{ actorId: USER, interactionId: '970000000000000800', messageId }]);
     assert.equal(recoveryMessageId(` ${messageId} `), messageId);
     assert.equal(recoveryMessageId(link.replace('discord.com', 'example.com')), null);
@@ -275,4 +278,57 @@ test('서버가 복구 권한을 거절하면 오류를 보여주고 불확실�
     assert.match(JSON.stringify(rejected.replies), /운영자 권한/);
     assert.equal(form.pending, null);
     assert.equal(form.completed, false);
+});
+
+test('검색 전 작업 A의 버튼은 새 화면에서 선택한 작업 B를 재예약할 수 없다', async () => {
+    const first = publication({ state: 'blocked' });
+    const second = publication({
+        state: 'blocked',
+        id: '10000000-0000-4000-8000-000000000021',
+        title: '다른 내전'
+    });
+    const forms = new RecoveryForms();
+    const form = forms.create(USER, GUILD, [first]);
+    const calls: string[] = [];
+    const api = {
+        failedPublications: async () => ({ publications: [second] }),
+        retryPublication: async (_guild: string, id: string) => {
+            calls.push(id);
+        }
+    } as unknown as BotApi;
+    const id = (action: string) => `publication-recovery:${form.id}:${action}`;
+    await handleRecoveryComponent(request(id('select'), { values: [first.id] }).component, api, forms);
+    const stale = request(id('retry'));
+    const search = request(id('search'));
+    await handleRecoveryComponent(search.component, api, forms);
+    await submitRecoveryModal(request(search.modals[0]!.data.custom_id!, { text: '다른' }).modal, api, forms);
+    await handleRecoveryComponent(request(id('select'), { values: [second.id] }).component, api, forms);
+    await handleRecoveryComponent(stale.component, api, forms);
+    assert.deepEqual(calls, []);
+    assert.match(JSON.stringify(stale.replies), /이전 화면/);
+    await handleRecoveryComponent(request(id('retry')).component, api, forms);
+    assert.deepEqual(calls, [second.id]);
+});
+
+test('삭제된 글은 단순 재시도를 막고 권한 오류는 점검할 채널을 알린다', async () => {
+    const forms = new RecoveryForms();
+    const form = forms.create(USER, GUILD, [publication({ state: 'blocked', errorCode: 'MESSAGE_MISSING' })]);
+    form.selectedId = publicationId;
+    assert.doesNotMatch(JSON.stringify(recoveryPanel(form)), /:retry/);
+    assert.match(JSON.stringify(recoveryPanel(form)), /기존 메시지.*글 없음/);
+    let calls = 0;
+    await handleRecoveryComponent(
+        request(`publication-recovery:${form.id}:retry`).component,
+        {
+            retryPublication: async () => {
+                calls++;
+            }
+        } as unknown as BotApi,
+        forms
+    );
+    assert.equal(calls, 0);
+    form.publications[0]!.errorCode = 'DISCORD_50013';
+    const panel = JSON.stringify(recoveryPanel(form));
+    assert.ok(panel.includes(`<#${channelId}>`));
+    assert.match(panel, /권한.*:retry/);
 });

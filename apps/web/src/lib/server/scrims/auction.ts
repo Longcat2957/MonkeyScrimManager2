@@ -20,6 +20,7 @@ import { byCandidateName, orderAuctionCandidates } from './auction-order.ts';
 import { readCaptainRecords } from '../stats/captain-records.ts';
 import { readAuctionPriceHistory } from './auction-prices.ts';
 import {
+    auctionPlayerLanes,
     auctionTargetProfile,
     type AuctionChampionResolver,
     type AuctionPreferredChampionResolver
@@ -184,7 +185,6 @@ export async function getAuction(
                 participants.map((entry) => entry.userId),
                 guildId
             );
-            const players = publicFormationPlayers(rawPlayers, identities);
             const status = state.auction?.status ?? 'setup';
             let captainRecords: AuctionView['captainRecords'];
             if (status === 'setup') {
@@ -199,12 +199,35 @@ export async function getAuction(
                     [...records].map(([id, record]) => [identities.get(id)!.userId, record])
                 );
             }
-            const pick = (id: string) => players.find((player) => player.participantId === id);
-            const openLot = state.open ? (pick(state.open.scrimParticipantId) ?? null) : null;
-            const openParticipant = openLot
-                ? state.selected.find(({ participant }) => participant.id === openLot.participantId)
-                      ?.participant
+            const openId = state.open?.scrimParticipantId;
+            const openParticipant = state.selected.find(
+                ({ participant }) => participant.id === openId
+            )?.participant;
+            const openProfile = openParticipant
+                ? await auctionTargetProfile(
+                      tx,
+                      guildId,
+                      row.mmrSeasonId,
+                      openParticipant,
+                      champion,
+                      rawPlayers.find((player) => player.participantId === openId)?.positions[0] ?? null,
+                      preferredChampion
+                  )
                 : null;
+            const lanes = await auctionPlayerLanes(
+                tx,
+                guildId,
+                row.mmrSeasonId,
+                rawPlayers,
+                openParticipant?.id,
+                openProfile
+            );
+            const players = publicFormationPlayers(rawPlayers, identities).map((player) => ({
+                ...player,
+                ...(lanes.get(player.participantId) ?? { mainLane: null, laneGames: null })
+            }));
+            const pick = (id: string) => players.find((player) => player.participantId === id);
+            const openLot = openParticipant ? (pick(openParticipant.id) ?? null) : null;
             const [price] = openParticipant?.userId
                 ? await readAuctionPriceHistory(tx, guildId, [openParticipant.userId], row.id)
                 : [];
@@ -240,17 +263,7 @@ export async function getAuction(
                 openPriceHistory: price
                     ? { average: price.auctionAveragePrice, count: price.auctionPurchaseCount }
                     : null,
-                openProfile: openParticipant
-                    ? await auctionTargetProfile(
-                          tx,
-                          guildId,
-                          row.mmrSeasonId,
-                          openParticipant,
-                          champion,
-                          openLot?.positions[0] ?? null,
-                          preferredChampion
-                      )
-                    : null,
+                openProfile,
                 queue: players
                     .filter((player) => state.queued.has(player.participantId))
                     .sort(byCandidateName),

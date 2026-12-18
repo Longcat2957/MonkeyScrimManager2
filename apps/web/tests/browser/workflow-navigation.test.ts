@@ -96,6 +96,8 @@ for (const width of [1440, 390])
             await f.page.goto(f.url + path);
             await f.page.waitForLoadState('networkidle');
             await navigation('모집·참가자');
+            await f.page.getByRole('columnheader', { name: '희망 포지션', exact: true }).waitFor();
+            assert.equal(await f.page.locator('[aria-label="선발 희망 포지션 분포"]').count(), 0);
             await f.page.getByRole('button', { name: '모집 마감', exact: true }).press('Enter');
             await accept('모집 마감');
             await f.page.waitForURL(f.url + path + '/manual');
