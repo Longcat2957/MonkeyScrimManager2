@@ -15,6 +15,7 @@ import {
     type Course
 } from './course.ts';
 import { buildScenery } from './scenery.ts';
+import { skillStyles } from './skill.ts';
 import { marbleColor } from './palette.ts';
 import { FPS, RESPAWN, SKILL_DURATION, STRIDE, type Marble, type Replay, type Snapshot } from './replay.ts';
 import type { View } from './director.ts';
@@ -74,7 +75,7 @@ function ground(ball: Marble, course: Course, tilt: number) {
     const base = point(s, 0, 0, ball.deck === 'lower').y;
     for (const r of course.ramps) {
         if (s < r.start || s > r.end || Math.abs(ball.lane - r.lane) > r.width / 2) continue;
-        const h = r.rise * ((s - r.start) / (r.end - r.start)) ** 1.65;
+        const h = r.lift((s - r.start) / (r.end - r.start));
         if (ball.y > base + lift + h) lift += h;
     }
     if (Math.abs(s - BRIDGE) < 4 && Math.abs(ball.lane) < 3.4) lift = 0.45 + ball.lane * tilt;
@@ -122,8 +123,7 @@ function effects(scene: T.Scene, replay: Replay) {
     sparks.frustumCulled = false;
     scene.add(sparks);
     const palette = replay.order.map((_, i) => new T.Color(marbleColor(i)));
-    const hot = new T.Color(0xff590b);
-    const ice = new T.Color(0x0cfff9);
+    const trail = new T.Color(skillStyles[replay.skill.kind].accent);
     const core = new T.Color(0xfffee1);
     const recovery = new T.Color(0xd391ff);
     let count = 0;
@@ -139,14 +139,19 @@ function effects(scene: T.Scene, replay: Replay) {
         count = 0;
         const data = replay.frames;
         const age = skill.elapsed;
-        if (view.lower && age >= 0 && age < SKILL_DURATION + 0.2) {
-            // 실제 이동 기록을 따라 점화는 세 줄의 불꽃, 사이드 스텝은 굽은 두 줄의 잔상을 남긴다.
-            const ignition = skill.kind === 'ignition';
-            const color = ignition ? hot : ice;
-            const ball = balls[skill.id]!;
+        const ball = balls[skill.id]!;
+        if (
+            view.lower &&
+            skill.kind !== 'teleport' &&
+            age >= 0 &&
+            age < SKILL_DURATION + 0.2 &&
+            ball.fallAge === Infinity
+        ) {
+            // 점멸은 도착 지점부터 짧은 금빛 잔상을 남기고 유체화는 양쪽으로 휘어지는 궤적을 그린다.
+            const flash = skill.kind === 'flash';
             const { sin, cos } = axis(ball.progress);
             const fade = clamp((SKILL_DURATION + 0.2 - age) / 0.32);
-            const length = Math.min(0.38, age);
+            const length = Math.min(flash ? 0.16 : 0.38, age);
             const samples = Math.ceil(length * 265);
             for (let j = 0; j < samples; j++) {
                 const t = j / samples;
@@ -158,14 +163,12 @@ function effects(scene: T.Scene, replay: Replay) {
                 const y = data[i + 1]! * (1 - k) + data[next + 1]! * k;
                 const z = data[i + 2]! * (1 - k) + data[next + 2]! * k;
                 for (const side of [-1, 1]) {
-                    const spread = side * (ignition ? 0.32 * (1 - t) : 0.33 + Math.sin(t * Math.PI) * 0.56);
-                    const lift = ignition
-                        ? (Math.sin(j * 0.32 + age * 20) * 0.18 + Math.sin(j * 8) * 0.13) * t
-                        : t * 0.32;
-                    add(x + sin * spread, y + lift, z + cos * spread, color, (1 - t) * fade * 2);
-                    add(x + sin * spread, y + lift + 0.08, z + cos * spread, color, fade * (1 - t) * 0.55);
+                    const spread = side * (flash ? 0.32 * (1 - t) : 0.33 + Math.sin(t * Math.PI) * 0.56);
+                    const lift = flash ? 0 : t * 0.32;
+                    add(x + sin * spread, y + lift, z + cos * spread, trail, (1 - t) * fade * 2);
+                    add(x + sin * spread, y + lift + 0.08, z + cos * spread, trail, fade * (1 - t) * 0.55);
                 }
-                if (ignition) add(x, y, z, core, fade * (1 - t) ** 2 * 0.8);
+                if (flash) add(x, y, z, core, fade * (1 - t) ** 2 * 0.8);
             }
         }
         if (view.lower) {
@@ -266,7 +269,7 @@ export function createRenderer(canvas: HTMLCanvasElement, replay: Replay) {
             object.castShadow = object.material instanceof T.MeshPhongMaterial && !object.material.map;
         });
     }
-    const flash = effects(scene, replay);
+    const drawEffects = effects(scene, replay);
     const sphere = new T.SphereGeometry(BALL, 28, 18);
     const circle = new T.CircleGeometry(BALL, 24);
     const pieces = replay.order.map((_, i) => {
@@ -339,7 +342,7 @@ export function createRenderer(canvas: HTMLCanvasElement, replay: Replay) {
             if (!marble.visible) continue;
             marble.position.copy(ball);
             const fade =
-                view.spotlight && ball.id !== frame.skill.id
+                view.spotlight && ball.id !== frame.skill.id && ball.id !== frame.skill.targetId
                     ? clamp((frame.skill.elapsed - 0.05) * 3, 0.08)
                     : 1;
             marble.material.uniforms.fade!.value = ball.opacity * fade;
@@ -351,7 +354,7 @@ export function createRenderer(canvas: HTMLCanvasElement, replay: Replay) {
             shadow.scale.setScalar(1.06 + distance * 0.15);
             shadow.material.opacity = (0.68 * ball.opacity * fade) / (1 + distance * 0.65);
         }
-        flash(frame, view);
+        drawEffects(frame, view);
         renderer.render(scene, camera);
         const project = (ball: Marble) => {
             screen.copy(ball).applyMatrix4(camera.matrixWorldInverse);

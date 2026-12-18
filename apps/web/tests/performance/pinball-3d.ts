@@ -46,16 +46,16 @@ for (const [count, slots] of cases) {
         last: number[] = [],
         durations: number[] = [],
         gap: number[] = [];
-    let ignition = 0,
-        falls = 0,
-        change85 = 0,
+    const skills = { flash: 0, ghost: 0, teleport: 0 };
+    const traps = { sinkhole: 0, brake: 0, blast: 0, blocked: 0 };
+    let change85 = 0,
         change90 = 0;
     for (let i = 1; i <= samples; i++) {
         const seed = createHash('sha256').update(`${prefix}:${i}`).digest().readUInt32BE(0);
         const race = simulate(count, seed);
         if (!Number.isFinite(race.skill.time)) throw new Error(`스킬 미발동 · 시드 ${seed}`);
-        if (race.skill.kind === 'ignition') ignition++;
-        falls += race.falls.length;
+        skills[race.skill.kind]++;
+        for (const hit of race.trapHits) traps[hit.blocked ? 'blocked' : hit.trap.kind]++;
         // 실제 중계 시계에서 스킬·접전 감속과 통과 후 연출을 포함한 재생 길이를 잰다.
         const clock = playback(race, slots);
         let ms = 0;
@@ -72,9 +72,8 @@ for (const [count, slots] of cases) {
         count,
         slots,
         samples,
-        ignition,
-        sidestep: samples - ignition,
-        fallsPerRace: falls / samples,
+        skills,
+        traps,
         playbackMedian: percentile(durations, 0.5),
         playbackP95: percentile(durations, 0.95),
         change85: change85 / samples,

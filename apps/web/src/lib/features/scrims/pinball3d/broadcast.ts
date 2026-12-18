@@ -5,13 +5,14 @@ import {
     RIM,
     FINISH,
     RELEASE,
-    PIT_RADIUS,
-    SINKHOLES,
+    TRAP_RADIUS,
     SPRINT_END,
     UPPER_RELEASE,
     WIDTH,
+    bank,
     clamp,
     hub,
+    point,
     createCourse,
     rotorAngle,
     gateHeight,
@@ -20,7 +21,7 @@ import {
 import { contenders, director, type View } from './director.ts';
 import { nameplates, type Projection } from './labels.ts';
 import { marbleColor } from './palette.ts';
-import { skillCutIn } from './skill.ts';
+import { skillCutIn, skillStyles } from './skill.ts';
 import { RESPAWN, SKILL_DURATION, SKILL_LEAD, type Marble, type Snapshot, type Replay } from './replay.ts';
 import type { createRenderer } from './renderer.ts';
 
@@ -29,10 +30,12 @@ export type Renderer = ReturnType<typeof createRenderer>;
 const mapHeight = 34;
 const background = '#07101e';
 const font = '"Noto Sans KR", sans-serif';
+const trapColor = { sinkhole: '#d478ff', brake: '#6cbaff', blast: '#ff654a' };
 
 function minimap(
     ctx: CanvasRenderingContext2D,
     frame: Snapshot,
+    traps: Replay['traps'],
     from: number,
     to: number,
     focus: Marble,
@@ -56,14 +59,30 @@ function minimap(
         ctx.lineTo(at(s), 23);
     }
     ctx.stroke();
-    ctx.fillStyle = '#da91ff';
-    for (const hole of SINKHOLES) ctx.fillRect(at(hole.s) - 1, 10, 2, 14);
+    for (const trap of traps) {
+        ctx.fillStyle = trapColor[trap.kind];
+        ctx.fillRect(at(trap.s) - 1, 10, 2, 14);
+    }
     ctx.fillStyle = '#ffdc80';
     ctx.fillRect(width - 16, 6, 2, 22);
+    const { id, targetId, elapsed } = frame.skill;
+    const swapping = targetId !== null && elapsed >= -SKILL_LEAD && elapsed < SKILL_DURATION;
+    if (swapping) {
+        const a = at(frame.balls[id]!.progress);
+        const b = at(frame.balls[targetId]!.progress);
+        ctx.fillStyle = skillStyles.teleport.accent;
+        ctx.fillRect(Math.min(a, b), 4, Math.abs(a - b), 2);
+    }
     for (const ball of [...frame.active.filter((ball) => ball !== focus), focus]) {
         const x = at(ball.progress);
         const y = 17 + clamp(ball.lane / 6, -1, 1) * 6;
         ctx.beginPath();
+        if (swapping && (ball.id === id || ball.id === targetId)) {
+            ctx.arc(x, y, 6, 0, Math.PI * 2);
+            ctx.strokeStyle = skillStyles.teleport.light;
+            ctx.stroke();
+            ctx.beginPath();
+        }
         ctx.arc(x, y, ball === focus ? 4.2 : 2.7, 0, Math.PI * 2);
         ctx.fillStyle = marbleColor(ball.id);
         ctx.fill();
@@ -105,14 +124,34 @@ function overhead(
         ctx.translate(0, -view.center);
         ctx.fillRect(-6, FINISH, WIDTH, 0.15);
         if (view.lower) {
-            for (const hole of SINKHOLES) {
+            for (const trap of course.traps) {
+                ctx.save();
+                ctx.translate(trap.lane, trap.s);
                 ctx.beginPath();
-                ctx.arc(hole.lane, hole.s, PIT_RADIUS, 0, Math.PI * 2);
+                ctx.arc(0, 0, TRAP_RADIUS, 0, Math.PI * 2);
                 ctx.fillStyle = '#06021f';
                 ctx.fill();
                 ctx.lineWidth = 0.14;
-                ctx.strokeStyle = '#d478ff';
+                ctx.strokeStyle = trapColor[trap.kind];
                 ctx.stroke();
+                ctx.beginPath();
+                if (trap.kind === 'sinkhole') {
+                    ctx.arc(0, 0, 1.2, time * 3, time * 3 + 5);
+                } else if (trap.kind === 'brake') {
+                    for (const y of [-1, 0, 1]) {
+                        ctx.moveTo(-1, y + 0.25);
+                        ctx.lineTo(0, y - 0.35);
+                        ctx.lineTo(1, y + 0.25);
+                    }
+                } else {
+                    for (let i = 0; i < 8; i++) {
+                        ctx.moveTo(0, 0);
+                        ctx.lineTo(0, 1.4);
+                        ctx.rotate(Math.PI / 4);
+                    }
+                }
+                ctx.stroke();
+                ctx.restore();
             }
         }
         ctx.fillStyle = '#eac462';
@@ -143,7 +182,11 @@ function overhead(
         const x = width / 2 + (across ? ball.x - hub.x : ball.lane) * scale;
         const y = height / 2 + (across ? ball.z - hub.z : ball.progress - view.center) * scale;
         const landing = ball.fallAge - RESPAWN;
-        const radius = scale * BALL * (landing >= 0 ? 1 + 0.8 * clamp(1 - landing) : 1);
+        const lift =
+            ball.deck === 'lower'
+                ? ball.y - point(ball.progress, ball.lane, bank(ball.progress, ball.lane)).y - BALL
+                : 0;
+        const radius = scale * BALL * (1 + 0.8 * clamp(lift / 4));
         if (landing > 0 && landing < 1) {
             ctx.strokeStyle = '#e6abff';
             ctx.beginPath();
@@ -293,10 +336,16 @@ export function broadcast(canvas: HTMLCanvasElement, replay: Replay, slots: numb
         const priority = [focus.id, rival?.id ?? -1, ...frame.order.slice(-slots)];
         if (!view.spotlight)
             labels(ctx, visible, priority, names, width, height, frame.time, resized || view.cut, layout);
-        const { id, elapsed } = frame.skill;
+        const { id, targetId, elapsed } = frame.skill;
         if (elapsed >= -SKILL_LEAD && elapsed < SKILL_DURATION) {
-            const name = String(id + 1).padStart(2, '0') + '   ' + names[id];
-            skillCutIn(ctx, frame.skill, name, visible.get(id), width, height, view.spotlight);
+            const label = (i: number) => {
+                const letters = Array.from(names[i]!);
+                const limit = targetId === null ? 14 : 6;
+                const name = letters.length <= limit ? names[i] : letters.slice(0, limit - 1).join('') + '…';
+                return String(i + 1).padStart(2, '0') + '  ' + name;
+            };
+            const name = targetId === null ? label(id) : label(id) + '  ↔  ' + label(targetId);
+            skillCutIn(ctx, frame.skill, name, visible, width, height, view.spotlight);
         } else if (frame.time > 0 && !view.spotlight) {
             ctx.fillStyle = '#041020e6';
             ctx.font = '600 12px ' + font;
@@ -306,6 +355,14 @@ export function broadcast(canvas: HTMLCanvasElement, replay: Replay, slots: numb
             ctx.fillText(shot, 11, height - 13);
         }
         ctx.restore();
-        minimap(ctx, frame, Math.min(screen.from, from - 1), Math.max(screen.to, to + 1), focus, width);
+        minimap(
+            ctx,
+            frame,
+            replay.traps,
+            Math.min(screen.from, from - 1),
+            Math.max(screen.to, to + 1),
+            focus,
+            width
+        );
     };
 }

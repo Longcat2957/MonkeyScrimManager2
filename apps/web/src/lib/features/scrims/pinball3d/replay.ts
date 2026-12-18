@@ -1,10 +1,12 @@
-import { clamp, type Deck, type Point } from './course.ts';
+import { clamp, type Deck, type Point, type Trap } from './course.ts';
 
 export const FPS = 40;
 export const RUNOUT = 0.4;
 export const SKILL_LEAD = 0.3;
 export const SKILL_DURATION = 0.8;
-export const PACE = 1.25;
+export const SKILLS = ['flash', 'ghost', 'teleport'] as const;
+// 반동과 함정으로 늘어난 완주 시간을 포함해 기존 1.25배속 중계보다 약 20% 길게 재생한다.
+export const PACE = 1.075;
 export const RESPAWN = 0.35;
 // 매 프레임마다 참가자 순으로 위치 3개, 회전 4개, 진행도, 횡방향 위치, 층을 기록한다.
 export const STRIDE = 10;
@@ -13,8 +15,9 @@ export type Replay = {
     seed: number;
     frames: Float32Array;
     tilts: Float32Array;
-    skill: { id: number; kind: 'ignition' | 'sidestep'; time: number };
-    falls: { id: number; hole: number; time: number }[];
+    skill: { id: number; kind: (typeof SKILLS)[number]; time: number; targetId: number | null };
+    traps: Trap[];
+    trapHits: { id: number; trap: Trap; time: number; blocked: boolean }[];
     finishes: number[];
     order: number[];
     hits: { id: number; time: number; strength: number }[];
@@ -36,10 +39,14 @@ export function snapshot(replay: Replay, time: number) {
     const i = Math.min(Math.floor(frame), tilts.length - 2);
     const k = frame - i;
     const width = STRIDE * finishes.length;
+    // 순간이동 직전 프레임에서 서로의 위치를 향해 코스를 가로지르지 않도록 한다.
+    const relocating = skill.kind !== 'ghost' && i + 1 === Math.round(skill.time * FPS);
     const balls: Marble[] = finishes.map((end, id) => {
         const at = i * width + id * STRIDE;
+        const jumps = relocating && (id === skill.id || id === skill.targetId);
+        const t = jumps ? Number(time >= skill.time) : k;
         function mix(offset: number, sign = 1) {
-            return frames[at + offset]! * (1 - k) + frames[at + width + offset]! * k * sign;
+            return frames[at + offset]! * (1 - t) + frames[at + width + offset]! * t * sign;
         }
         // 사원수의 두 표현 중 가까운 쪽으로 회전한다.
         let dot = 0;
@@ -60,11 +67,16 @@ export function snapshot(replay: Replay, time: number) {
             fallAge: Infinity
         };
     });
-    for (const fall of replay.falls) {
-        const age = time - fall.time;
+    let blocked = false;
+    for (const hit of replay.trapHits) {
+        const age = time - hit.time;
         if (age < 0) break;
-        if (age > RESPAWN + 1) continue;
-        const ball = balls[fall.id]!;
+        if (hit.blocked) {
+            blocked = true;
+            continue;
+        }
+        if (hit.trap.kind !== 'sinkhole' || age > RESPAWN + 1) continue;
+        const ball = balls[hit.id]!;
         ball.fallAge = age;
         // 지하와 상공을 잇는 기록 사이에는 구슬을 그리지 않는다.
         ball.opacity *= clamp((0.22 - age) / 0.12) + clamp((age - RESPAWN - 1 / FPS) / 0.12);
@@ -77,7 +89,13 @@ export function snapshot(replay: Replay, time: number) {
     return {
         balls,
         active,
-        skill: { id: skill.id, kind: skill.kind, elapsed: time - skill.time },
+        skill: {
+            id: skill.id,
+            kind: skill.kind,
+            targetId: skill.targetId,
+            elapsed: time - skill.time,
+            blocked
+        },
         time,
         tilt: tilts[i]! * (1 - k) + tilts[i + 1]! * k,
         order: [...replay.order.slice(0, balls.length - active.length), ...active.map((b) => b.id)]

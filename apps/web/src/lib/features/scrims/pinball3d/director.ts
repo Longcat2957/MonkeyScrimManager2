@@ -1,4 +1,4 @@
-import { axis, BOWL, clamp, FINISH, SPRINT_END, hub, point, type Point } from './course.ts';
+import { axis, BALL, BOWL, clamp, FINISH, SPRINT_END, hub, point, type Point } from './course.ts';
 import {
     FPS,
     SKILL_DURATION,
@@ -50,8 +50,12 @@ export function director(replay: Replay) {
     return (frame: Snapshot, slots: number, follow: number, aspect: number): View => {
         const contest = contenders(frame, slots, follow);
         const { tracking } = contest;
-        const { elapsed, id } = frame.skill;
-        const spotlight = !tracking && elapsed >= -SKILL_LEAD && elapsed < SKILL_DURATION + 0.2;
+        const { elapsed, id, kind, targetId } = frame.skill;
+        const spotlight =
+            !tracking &&
+            elapsed >= -SKILL_LEAD &&
+            elapsed < SKILL_DURATION + 0.2 &&
+            !frame.balls[id]!.finished;
         const focus = spotlight ? frame.balls[id]! : contest.focus;
         const rival = spotlight ? undefined : contest.rival;
         const s = focus.progress;
@@ -141,15 +145,35 @@ export function director(replay: Replay) {
             const release = smooth(elapsed / 0.68);
             const { cos, sin } = axis(s);
             const offset = Math.min(1, aspect * 0.45) * (1 - release);
+            // 스킬 연출 중 싱크홀에 빠지면 지하로 따라가지 않고 출구를 비춘다.
+            const targetY = Number.isFinite(focus.fallAge) ? point(s).y + BALL : focus.y;
             center = s;
             aim = {
                 x: focus.x - cos * offset,
-                y: focus.y + (aspect < 1.5 ? 0.42 : 0.08) * (1 - release),
+                y: targetY + (aspect < 1.5 ? 0.42 : 0.08) * (1 - release),
                 z: focus.z + sin * offset
             };
             side = mix(mix(4.7, 2.55, charge), 5.8, release);
             back = mix(-1.1 * (1 - charge), 9, release);
             height = mix(1.45, 7.6, release);
+            if (kind === 'flash') {
+                // 출발점과 도착점을 한 화면에 담아 점멸 거리를 보여 준다.
+                const lead = (elapsed < 0 ? 2.5 : -2.5) * (1 - release);
+                aim = point(s + lead, focus.lane, targetY - point(s).y + 0.2);
+                side = mix(6, 5.8, release);
+                back = mix(3, 9, release);
+                height = mix(4, 7.6, release);
+            } else if (targetId !== null) {
+                // 가까운 두 구슬은 중점을 바라봐 교환 순간에도 양쪽 자리가 그대로 보이게 한다.
+                const other = frame.balls[targetId]!;
+                const gap = Math.hypot(focus.x - other.x, focus.y - other.y, focus.z - other.z);
+                const pair = (1 - smooth((gap - 9) / 6)) * (1 - release);
+                for (const key of ['x', 'y', 'z'] as const)
+                    aim[key] = mix(aim[key], (focus[key] + other[key]) / 2, pair);
+                side = mix(side, 4 + gap * 0.55, pair);
+                back = mix(back, 3, pair);
+                height = mix(height, 3 + gap * 0.55, pair);
+            }
             shot = '스킬 발동';
         }
         const { sin, cos } = axis(center);
@@ -168,6 +192,10 @@ export function director(replay: Replay) {
             follow !== following ||
             last.spotlight !== spotlight ||
             last.lower !== lower ||
+            (kind !== 'ghost' &&
+                previous < replay.skill.time &&
+                elapsed >= 0 &&
+                (focus.id === id || focus.id === targetId)) ||
             Math.abs(last.center - center) > 12 ||
             (last.shot === '배출문') !== (shot === '배출문');
         if (last && !cut && !spotlight && finish < 1) {

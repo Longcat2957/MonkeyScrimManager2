@@ -910,7 +910,8 @@ test(
         const a = await prepareHttpAuctionFixture(f, 4);
         await linkAuctionNames(f.db, a.people);
         const { page } = f;
-        const seed = 780196997;
+        // 유체화로 싱크홀을 막은 뒤 다른 구슬이 같은 함정에 빠지는 경기다.
+        const seed = 4158848036;
         await page.setViewportSize({ width: 1280, height: 720 });
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         const workers: string[] = [];
@@ -954,6 +955,8 @@ test(
         const { initPhysics, simulate } = await import('../../src/lib/features/scrims/pinball3d/physics.ts');
         await initPhysics();
         const race = simulate(names.length, seed);
+        assert.equal(race.skill.kind, 'ghost');
+        assert.equal(await dialog.getByText(/점멸·유체화·텔레포트/).count(), 1);
         const expected = race.order.slice(-4).map((id) => names[id]!);
         // 스킬과 접전 감속이 들어가도 물리 기록의 같은 장면을 검사한다.
         const { playback, RESPAWN } = await import('../../src/lib/features/scrims/pinball3d/replay.ts');
@@ -987,7 +990,12 @@ test(
         await page.setViewportSize({ width: 1280, height: 720 });
         await advanceTo(race.skill.time + 0.22);
         await capture(page, '3d-skill');
-        const fall = race.falls.find((f) => f.time > race.skill.time + 1)!;
+        const blocked = race.trapHits.find((hit) => hit.blocked)!;
+        await advanceTo(blocked.time + 0.05);
+        await capture(page, '3d-immune');
+        const fall = race.trapHits.find(
+            (hit) => hit.trap.kind === 'sinkhole' && !hit.blocked && hit.time > race.skill.time + 1
+        )!;
         const [falling] = await camera.selectOption({ index: fall.id + 1 });
         await advanceTo(fall.time + RESPAWN + 0.2);
         assert.equal(await camera.inputValue(), falling);

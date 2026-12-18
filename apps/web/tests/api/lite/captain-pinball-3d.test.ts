@@ -5,12 +5,12 @@ import {
     BALL,
     BOWL,
     FINISH,
-    PIT_RADIUS,
-    SINKHOLES,
-    TURN,
+    TRAP_RADIUS,
+    TRAP_SITES,
     WIDTH,
     axis,
     bank,
+    createCourse,
     point
 } from '../../../src/lib/features/scrims/pinball3d/course.ts';
 import { contenders, director } from '../../../src/lib/features/scrims/pinball3d/director.ts';
@@ -48,10 +48,26 @@ test('3D 추첨은 1~20명 전원이 두 층을 내려와 실제 판정면을 �
         assert.ok(times.at(-1)! < 48);
         const { skill } = race;
         assert.ok(race.order.includes(skill.id));
-        assert.ok(Number.isFinite(skill.time) && skill.time + SKILL_DURATION < race.finishes[skill.id]!);
-        const start = snapshot(race, skill.time).balls[skill.id]!;
-        assert.ok(start.progress >= TURN + 2 && start.progress < TURN + 13);
+        assert.ok(Number.isFinite(skill.time) && skill.time < race.finishes[skill.id]!);
+        const start = snapshot(race, skill.time - 1 / FPS).balls[skill.id]!;
+        const distance = race.traps[1]!.s - start.progress;
+        assert.ok(distance >= 7 && distance <= 13);
         assert.equal(start.deck, 'lower');
+        assert.equal(race.traps.length, 2);
+        assert.notEqual(race.traps[0]!.kind, race.traps[1]!.kind);
+        const contacts = new Set<string>();
+        for (const hit of race.trapHits) {
+            const key = hit.id + '/' + hit.trap.s;
+            assert.ok(!contacts.has(key));
+            contacts.add(key);
+            assert.equal(
+                hit.blocked,
+                hit.id === skill.id &&
+                    skill.kind === 'ghost' &&
+                    hit.time >= skill.time &&
+                    hit.time < skill.time + SKILL_DURATION
+            );
+        }
         for (const id of race.order) {
             const before = snapshot(race, race.finishes[id]! - 1 / FPS).balls[id]!;
             const after = snapshot(race, race.finishes[id]!).balls[id]!;
@@ -97,6 +113,16 @@ test('3D 물리는 시드와 인원만으로 재현되고 시소·충돌·낙하
         }
         assert.equal(previous, 2);
     }
+});
+
+test('마지막 범퍼에 맞고 점프대까지 역주행한 구슬도 다시 굴러서 완주한다', () => {
+    const race = simulate(20, 703645982);
+    const ramp = createCourse(race.seed).ramps.at(-1)!;
+    const runner = (time: number) => snapshot(race, time).balls[1]!;
+    assert.ok(runner(16.5).progress > ramp.end);
+    assert.ok(runner(17).progress < ramp.end);
+    assert.ok(runner(18).progress > ramp.end);
+    assert.ok(race.finishes.every(Number.isFinite));
 });
 
 function watch(replay: Replay, slots: number, fps: number, follow: number) {
@@ -172,8 +198,9 @@ test('개별 추적 시 접시 가장자리에서도 구슬이 화면 안에 남
 
 test('한 경기의 단독 스킬은 자동 중계에서 한 번만 강조하고 수동 추적을 가로채지 않는다', () => {
     for (const [seed, kind] of [
-        [780196997, 'ignition'],
-        [1417491387, 'sidestep']
+        [606556063, 'flash'],
+        [1308980521, 'ghost'],
+        [1417491387, 'teleport']
     ] as const) {
         const race = simulate(20, seed);
         const { id, time } = race.skill;
@@ -203,32 +230,136 @@ test('한 경기의 단독 스킬은 자동 중계에서 한 번만 강조하고
         }
         assert.equal(shots, 1);
         assert.ok(duration > 1.5 && duration < 2);
-        const before = snapshot(race, time).balls[id]!;
-        const after = snapshot(race, time + 0.55).balls[id]!;
-        if (kind === 'sidestep') assert.ok(before.lane - after.lane > 2);
-        else assert.ok(after.progress - before.progress > 9);
+        const before = snapshot(race, time - 1 / FPS).balls[id]!;
+        const at = snapshot(race, time).balls[id]!;
+        if (kind === 'ghost') {
+            const after = snapshot(race, time + 0.55).balls[id]!;
+            assert.ok(Math.abs(after.lane - before.lane) > 2);
+        } else if (kind === 'flash') {
+            assert.ok(at.progress - before.progress > 5 && at.progress - before.progress < 6);
+            assert.ok(Math.abs(at.lane - before.lane) < 0.1);
+            assert.ok(snapshot(race, time - 0.001).balls[id]!.progress < at.progress - 5);
+        }
     }
+});
+
+test('텔레포트는 두 구슬만 즉시 교환하고 앞뒤 어느 쪽과도 바뀔 수 있다', () => {
+    for (const [seed, ahead] of [
+        [1417491387, false],
+        [2, true]
+    ] as const) {
+        const race = simulate(20, seed);
+        assert.deepEqual(simulate(20, seed), race);
+        const { id, kind, time, targetId } = race.skill;
+        assert.equal(kind, 'teleport');
+        assert.ok(targetId !== null && targetId !== id);
+        const before = snapshot(race, time - 0.001).balls;
+        const after = snapshot(race, time).balls;
+        assert.equal(before[targetId]!.finished, false);
+        assert.equal(before[targetId]!.progress > before[id]!.progress, ahead);
+        assert.ok(Math.abs(before[targetId]!.progress - before[id]!.progress) > 20);
+        for (const ball of after) {
+            const from = ball.id === id ? targetId : ball.id === targetId ? id : ball.id;
+            const p = before[from]!;
+            assert.ok(Math.hypot(ball.x - p.x, ball.y - p.y, ball.z - p.z) < 1);
+        }
+        const direct = director(race);
+        direct(snapshot(race, time - 0.01), 4, targetId, 2);
+        assert.ok(direct(snapshot(race, time), 4, targetId, 2).cut);
+    }
+});
+
+test('교환 상대가 없으면 점멸을 쓰고 교환 직후 완주하면 중계가 다음 구슬로 돌아간다', () => {
+    const solo = simulate(1, 5);
+    assert.equal(solo.skill.kind, 'flash');
+    assert.equal(solo.skill.targetId, null);
+    const race = simulate(20, 1415447792);
+    const { id, kind, time } = race.skill;
+    assert.equal(kind, 'teleport');
+    const finish = race.finishes[id]!;
+    assert.ok(finish > time && finish < time + SKILL_DURATION);
+    const direct = director(race);
+    assert.ok(direct(snapshot(race, time), 4, -1, 2).spotlight);
+    assert.ok(!direct(snapshot(race, finish), 4, -1, 2).spotlight);
+});
+
+test('두 함정의 자리를 유지하고 시드에 따라 세 종류를 양쪽에 배치한다', () => {
+    const layouts = new Set<string>();
+    for (let seed = 0; seed < 12; seed++) {
+        const { traps } = createCourse(seed);
+        assert.deepEqual(
+            traps.map(({ s, lane }) => ({ s, lane })),
+            TRAP_SITES
+        );
+        layouts.add(traps.map((trap) => trap.kind).join('/'));
+    }
+    assert.equal(layouts.size, 6);
+});
+
+test('유체화로 세 함정의 효과를 모두 막고 같은 함정에 들어온 다른 구슬은 영향을 받는다', () => {
+    for (const [seed, kind] of [
+        [4158848036, 'sinkhole'],
+        [3772852850, 'brake'],
+        [1308980521, 'blast']
+    ] as const) {
+        const race = simulate(20, seed);
+        const { skill } = race;
+        assert.equal(skill.kind, 'ghost');
+        const blocked = race.trapHits.find((hit) => hit.blocked)!;
+        assert.equal(blocked.trap.kind, kind);
+        assert.equal(blocked.id, skill.id);
+        assert.ok(blocked.time >= skill.time && blocked.time < skill.time + SKILL_DURATION);
+        assert.equal(snapshot(race, blocked.time - 1 / FPS).skill.blocked, false);
+        assert.equal(snapshot(race, blocked.time).skill.blocked, true);
+        const pass = snapshot(race, blocked.time + 0.2).balls[skill.id]!;
+        assert.equal(pass.fallAge, Infinity);
+        assert.ok(pass.progress > blocked.trap.s + TRAP_RADIUS);
+
+        const hits = race.trapHits.filter((hit) => hit.trap === blocked.trap && !hit.blocked);
+        assert.ok(hits.length > 0 && hits.every((hit) => hit.id !== skill.id));
+        assert.ok(
+            hits.some(({ id, time }) => {
+                const at = (dt: number) => snapshot(race, time + dt).balls[id]!;
+                if (kind === 'sinkhole') return at(0.27).opacity === 0;
+                if (kind === 'blast') return at(0.2).progress < at(0).progress - 1;
+                return at(0.2).progress - at(0).progress < (at(0).progress - at(-0.2).progress) / 2;
+            })
+        );
+    }
+});
+
+test('점멸에는 함정 면역이 없고 발동자가 싱크홀에 빠져도 카메라는 지면을 비춘다', () => {
+    const race = simulate(20, 3038528674);
+    const { skill } = race;
+    assert.equal(skill.kind, 'flash');
+    const hit = race.trapHits.find((h) => h.id === skill.id && h.trap.kind === 'sinkhole')!;
+    assert.ok(hit.time >= skill.time && hit.time < skill.time + SKILL_DURATION);
+    assert.equal(hit.blocked, false);
+    const frame = snapshot(race, hit.time + 0.27);
+    const view = director(race)(frame, 4, -1, 2);
+    assert.ok(view.spotlight);
+    assert.equal(frame.balls[skill.id]!.opacity, 0);
+    assert.ok(view.aim.y >= point(view.center).y);
 });
 
 test('싱크홀은 중앙에 닿은 구슬을 한 번만 삼키고 상공에서 복귀시킨다', () => {
     const race = simulate(20, 780196997);
-    assert.equal(SINKHOLES.length, 2);
-    assert.equal(new Set(race.falls.map((f) => f.hole)).size, 2);
-    assert.equal(new Set(race.falls.map((f) => f.id + '/' + f.hole)).size, race.falls.length);
-    for (const { id, time, hole } of race.falls) {
+    const falls = race.trapHits.filter((h) => h.trap.kind === 'sinkhole' && !h.blocked);
+    assert.ok(falls.length > 0);
+    assert.equal(new Set(falls.map((f) => f.id)).size, falls.length);
+    for (const { id, time, trap } of falls) {
         const at = (elapsed: number) => snapshot(race, time + elapsed).balls[id]!;
         const ground = (elapsed: number) => {
             const b = at(elapsed);
             return b.y - point(b.progress, b.lane, bank(b.progress, b.lane)).y;
         };
-        const pit = SINKHOLES[hole]!;
-        assert.ok(Math.hypot(at(0).progress - pit.s, at(0).lane - pit.lane) < PIT_RADIUS);
+        assert.ok(Math.hypot(at(0).progress - trap.s, at(0).lane - trap.lane) < TRAP_RADIUS);
         assert.equal(at(0.27).opacity, 0);
         assert.ok(ground(0.27) < 0);
         assert.equal(at(RESPAWN + 0.2).opacity, 1);
         assert.ok(ground(RESPAWN + 0.2) > 2.5);
         assert.ok(ground(RESPAWN + 0.5) < ground(RESPAWN + 0.2));
-        assert.ok(at(RESPAWN + 1).progress > pit.s + PIT_RADIUS);
+        assert.ok(at(RESPAWN + 1).progress > trap.s + TRAP_RADIUS);
         assert.equal(at(RESPAWN + 1).finished, false);
     }
 });

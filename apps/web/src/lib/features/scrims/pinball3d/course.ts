@@ -13,11 +13,13 @@ export const RADIUS = 30;
 export const UPPER_RELEASE = 11;
 export const RELEASE = 34;
 export const SPRINT_END = FINISH - 42;
-export const SINKHOLES = [
-    { s: 151, lane: 2, spin: -1 },
-    { s: 193, lane: -1.5, spin: 1 }
+export const TRAP_SITES = [
+    { s: 151, lane: 2 },
+    { s: 193, lane: -1.5 }
 ];
-export const PIT_RADIUS = 2;
+export const TRAP_RADIUS = 2;
+const trapKinds = ['sinkhole', 'brake', 'blast'] as const;
+export type Trap = { s: number; lane: number; kind: (typeof trapKinds)[number] };
 
 export type Point = { x: number; y: number; z: number };
 export type Surface = { positions: Float32Array; indices: Uint32Array; uv: Float32Array };
@@ -67,10 +69,10 @@ export function bank(s: number, lane: number) {
     const shoulder = Math.max(0, Math.abs(lane) - 4);
     let height =
         lane * curve * 0.16 + shoulder ** 2 * 0.24 * clamp((s - 4) / 9) * clamp((FINISH - 6 - s) / 10);
-    for (const hole of SINKHOLES) {
-        if (Math.abs(s - hole.s) >= PIT_RADIUS) continue;
-        const r2 = (s - hole.s) ** 2 + (lane - hole.lane) ** 2;
-        height -= 0.46 * clamp(1 - r2 / PIT_RADIUS ** 2) ** 2;
+    for (const site of TRAP_SITES) {
+        if (Math.abs(s - site.s) >= TRAP_RADIUS) continue;
+        const r2 = (s - site.s) ** 2 + (lane - site.lane) ** 2;
+        height -= 0.46 * clamp(1 - r2 / TRAP_RADIUS ** 2) ** 2;
     }
     return height;
 }
@@ -143,6 +145,13 @@ const rim = surface(1, 80, (u, v) =>
 export function createCourse(seed: number) {
     const direction = seed & 1 ? -1 : 1;
     const offset = ((seed >>> 1) % 1000) / 1000;
+    // 위치는 유지하고 두 자리에 서로 다른 함정을 배치한다. 출전 인원과 스킬 추첨에 영향을 주지 않는다.
+    const first = (seed >>> 0) % trapKinds.length;
+    const step = 1 + ((seed >>> 1) & 1);
+    const traps: Trap[] = TRAP_SITES.map((site, i) => ({
+        ...site,
+        kind: trapKinds[(first + i * step) % trapKinds.length]!
+    }));
     const rotors = [16, SPRINT_END + 7].flatMap((s, row) =>
         [-1, 1].map((side) => ({
             s: row ? s + side * 1.35 : s,
@@ -174,20 +183,27 @@ export function createCourse(seed: number) {
     const ramps = [
         { start: 28, end: 36, lane: 0, width: 10.6, rise: 0.99 },
         { start: 62, end: 72, lane: -direction * 2, width: 4.2, rise: 3.2 },
-        { start: FINISH - 30, end: FINISH - 24, lane: direction * 1.7, width: 3.6, rise: 2.35 }
-    ].map(({ start, end, lane, width, rise }) => ({
-        start,
-        end,
-        lane,
-        width,
-        rise,
-        floor: surface(14, 8, (u, v) => {
+        { start: FINISH - 28, end: FINISH - 24, lane: direction * 1.7, width: 3.6, rise: 2.35 }
+    ].map(({ start, end, lane, width, rise }) => {
+        // 마지막 직선 점프대는 범퍼에 맞고 돌아온 구슬이 밑에 끼지 않도록 삼각기둥으로 만든다.
+        const solid = start >= TURN;
+        const lift = (v: number) => rise * (solid ? v : v ** 1.65);
+        function at(u: number, v: number, height = 1) {
             const s = start + (end - start) * v;
             const x = lane + width * (u - 0.5);
-            return point(s, x, bank(s, x) + rise * v ** 1.65 - 0.04);
-        })
-    }));
-    return { decks, bowl, chute, rim, pins, rotors, gates, ramps };
+            return point(s, x, bank(s, x) + lift(v) * height - 0.04);
+        }
+        const floor = solid ? surface(1, 1, at) : surface(14, 8, at);
+        const walls = solid
+            ? [
+                  surface(1, 1, (u, v) => at(0, v, u)),
+                  surface(1, 1, (u, v) => at(1, v, 1 - u)),
+                  surface(1, 1, (u, v) => at(u, 1, 1 - v))
+              ]
+            : [];
+        return { start, end, lane, width, lift, floor, walls };
+    });
+    return { decks, bowl, chute, rim, pins, rotors, gates, ramps, traps };
 }
 
 export function rotorAngle(rotor: Course['rotors'][number], time: number) {

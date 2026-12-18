@@ -311,7 +311,7 @@
                         <SelectField label="중계 카메라" bind:value={follow} options={cameraOptions} />
                         <p class="mt-2 text-ui text-muted">
                             {mode === '3D'
-                                ? '한 판에 한 번, 무작위 구슬 하나가 점화나 사이드 스텝을 써요.'
+                                ? '한 판에 한 번, 무작위로 뽑힌 구슬이 점멸·유체화·텔레포트 중 하나를 써요.'
                                 : '색 고리는 부스트 표시예요. 구슬마다 한 번씩 가속해요.'}
                         </p>
                     </div>
@@ -555,8 +555,9 @@
             min-height: 2.6rem;
             padding: 0.25rem 0;
         }
-        .arena.immersive .places li:last-child .place {
+        .arena.immersive .places li .place {
             font-size: var(--text-lg);
+            white-space: nowrap;
         }
         .arena.immersive .runner {
             display: grid;

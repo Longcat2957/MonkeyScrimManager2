@@ -5,9 +5,8 @@ import {
     BRIDGE,
     DRAIN,
     FINISH,
-    PIT_RADIUS,
+    TRAP_RADIUS,
     RADIUS,
-    SINKHOLES,
     SPRINT_END,
     TURN,
     UPPER_RELEASE,
@@ -200,18 +199,24 @@ function hoop(radius: number, width: number) {
     return new T.TorusGeometry(radius, width, 6, 80).rotateX(Math.PI / 2);
 }
 
-// 바닥과 같은 정점 위에 소용돌이를 그려 함몰면의 깊이와 진입 위치를 맞춘다.
-function vortex(deck: Course['decks'][number], floor: T.BufferGeometry, time: T.Uniform<number>) {
-    const holes = SINKHOLES.map((hole) => new T.Vector3(hole.lane, hole.s, hole.spin));
+// 트랙과 같은 정점에 싱크홀의 소용돌이, 감속장의 역방향 화살표, 지뢰의 폭발 무늬를 그린다.
+function trapSurface(
+    deck: Course['decks'][number],
+    floor: T.BufferGeometry,
+    traps: Course['traps'],
+    time: T.Uniform<number>
+) {
+    const code = { sinkhole: 0, brake: 1, blast: 2 };
+    const pads = traps.map((trap) => new T.Vector3(trap.lane, trap.s, code[trap.kind]));
     return new T.Mesh(
         floor,
         new T.ShaderMaterial({
             uniforms: {
                 time,
-                holes: { value: holes },
+                pads: { value: pads },
                 size: { value: new T.Vector2(WIDTH, deck.end - deck.start) },
                 origin: { value: new T.Vector2(-WIDTH / 2, deck.start) },
-                radius: { value: PIT_RADIUS }
+                radius: { value: TRAP_RADIUS }
             },
             polygonOffset: true,
             polygonOffsetFactor: -1,
@@ -227,19 +232,33 @@ function vortex(deck: Course['decks'][number], floor: T.BufferGeometry, time: T.
         `,
             fragmentShader: `
             uniform float time, radius;
-            uniform vec3 holes[2];
+            uniform vec3 pads[2];
             varying vec2 track;
             void main() {
-                vec3 pit = abs(track.y-holes[0].y) < radius ? holes[0] : holes[1];
-                vec2 xy = (track - pit.xy) / radius;
+                vec3 pad = abs(track.y-pads[0].y) < radius ? pads[0] : pads[1];
+                vec2 xy = (track - pad.xy) / radius;
                 float r = length(xy);
                 if (r > 1.) discard;
-                float theta = atan(xy.y,xy.x) * pit.z;
-                float spiral = .5 + .5 * sin(3.*theta + 17.*r + time*10.);
-                vec3 color = mix(vec3(.004,.001,.016), vec3(.38,.028,1.), pow(spiral,3.) * smoothstep(.24,.87,r));
-                color += vec3(1.,.25,.88) * (.5 + .5*spiral) * exp(-50.*abs(.62-r));
-                color += vec3(.83,.29,1.) * smoothstep(.82,.92,r) * step(.1,sin(theta*10.-time*2.));
-                color += vec3(.9,.32,1.) * exp(-75.*abs(.97-r));
+                float theta = atan(xy.y,xy.x);
+                float rim = exp(-65.*abs(.96-r));
+                vec3 color;
+                if (pad.z < .5) {
+                    float spiral = .5 + .5 * sin(3.*theta + 17.*r + time*10.);
+                    color = mix(vec3(.004,.001,.016), vec3(.38,.028,1.), pow(spiral,3.) * smoothstep(.24,.87,r));
+                    color += vec3(1.,.25,.88) * (.5 + .5*spiral) * exp(-50.*abs(.62-r));
+                    color += vec3(.83,.29,1.) * smoothstep(.82,.92,r) * step(.1,sin(theta*10.-time*2.));
+                    color += vec3(.9,.32,1.) * rim;
+                } else if (pad.z < 1.5) {
+                    float stripe = cos((xy.y - abs(xy.x)*.65)*15. + time*6.);
+                    float arrows = smoothstep(.28,.66,stripe) * (1.-smoothstep(.65,.76,r));
+                    color = vec3(.003,.036,.22) + vec3(.16,.65,1.) * (arrows + rim);
+                    color += vec3(.08,.23,.95) * step(.8,r) * step(.0,cos(16.*theta));
+                } else {
+                    float star = .25 + .42*pow(.5+.5*cos(theta*8.),3.);
+                    float pulse = .5+.5*sin(9.*time);
+                    color = vec3(.26,.004,.014) + vec3(1.,.15,.05) * (rim + exp(-45.*abs(.76-r)));
+                    color += vec3(1.,.46,.11) * (1.-smoothstep(star,star+.045,r)) * (.65+pulse);
+                }
                 gl_FragColor = vec4(color,1.);
                 #include <colorspace_fragment>
             }
@@ -261,7 +280,7 @@ export function buildScenery(scene: T.Scene, course: Course) {
         basin = new T.Group();
     scene.add(top, bottom, basin);
     const retract = [new Assembly(), new Assembly()];
-    const vortexTime = new T.Uniform(0);
+    const trapTime = new T.Uniform(0);
     for (const deck of course.decks) {
         const layer = deck.lower ? bottom : top;
         const rails = new Assembly();
@@ -270,7 +289,7 @@ export function buildScenery(scene: T.Scene, course: Course) {
         const floor = road(deck.floor, 'lane', (deck.end - deck.start) / 12);
         layer.add(floor);
         if (deck.lower) {
-            layer.add(vortex(deck, floor.geometry, vortexTime));
+            layer.add(trapSurface(deck, floor.geometry, course.traps, trapTime));
             for (let s = TURN + 2; s < SPRINT_END - 6; s += 4) {
                 for (const side of [-1, 1]) {
                     const tip = at(s + 1, side * 3.1, 0.04);
@@ -318,11 +337,12 @@ export function buildScenery(scene: T.Scene, course: Course) {
         const layer = ramp.start > BOWL ? bottom : top;
         layer.add(road(ramp.floor, 'ramp', 1));
         const sides = new Assembly();
+        for (const wall of ramp.walls) sides.add(geometry(wall), dark, { x: 0, y: 0, z: 0 });
         for (const side of [-1, 1]) {
             const x = ramp.lane + (ramp.width / 2) * side;
             const edge = (v: number) => {
                 const s = ramp.start + (ramp.end - ramp.start) * v;
-                return point(s, x, bank(s, x) + ramp.rise * v ** 1.65);
+                return point(s, x, bank(s, x) + ramp.lift(v));
             };
             for (let i = 0; i < 14; i++) sides.beam(edge(i / 14), edge((i + 1) / 14), 0.1, 0.12, amber);
             sides.beam(edge(1), point(ramp.end, x, bank(ramp.end, x)), 0.24, 0.2, silver);
@@ -486,7 +506,7 @@ export function buildScenery(scene: T.Scene, course: Course) {
         top.visible = upper;
         basin.visible = upper;
         air.rotation.y = time * 0.009;
-        vortexTime.value = time;
+        trapTime.value = time;
         for (const part of upperParts) part.visible = time < UPPER_RELEASE;
         for (const part of lowerParts) part.visible = time < RELEASE;
         bridge.group.quaternion.copy(orientation(BRIDGE, 0, tilt));
