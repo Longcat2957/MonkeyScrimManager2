@@ -1,10 +1,10 @@
-import type { AuctionMotion } from './auction-motion.ts';
+import type { AuctionCardMotion } from './auction-motion.ts';
 import { stadiumLights } from './auction-effects.ts';
 import { arenaEntrance } from './auction-arena.ts';
 import { moonlitMirror } from './auction-mirror.ts';
 
 // 무대 위 선수 사진과 이름은 매물 카드의 실제 요소다. 공개한 뒤 각각 원래 자리로 착지한다.
-export function revealCandidate(stage: HTMLElement, tier: AuctionMotion, onfinish: () => void) {
+export function revealCandidate(stage: HTMLElement, tier: AuctionCardMotion, onfinish: () => void) {
     const mirror = tier.id === 's-class';
     const { duration, reveal } = mirror ? { duration: 4400, reveal: 1670 } : tier;
     const pace = mirror || tier.id === 'ultra' ? 1.6 : tier.id === 'legendary' ? 1.3 : 1;
@@ -137,6 +137,28 @@ export function revealCandidate(stage: HTMLElement, tier: AuctionMotion, onfinis
         : gate || impact
           ? arenaEntrance(canvas, screen, board, tier)
           : stadiumLights(canvas, tier, color);
+    // 거울에 금이 가기 전에 중앙으로 다가오고, 거울이 깨질 때 시야 밖으로 빠져나간다.
+    const title = stage.querySelector<HTMLElement>('.mirror-title');
+    if (title) {
+        title.showPopover?.();
+        const zoomIn = animate(
+            title,
+            [
+                { offset: 0, opacity: 0, transform: 'scale(0.08)' },
+                {
+                    offset: 0.18,
+                    opacity: 0,
+                    transform: 'scale(0.08)',
+                    easing: 'cubic-bezier(0.22, 0.78, 0.34, 1)'
+                },
+                { offset: 0.53, opacity: 1, transform: 'scale(0.94)' },
+                { offset: 0.85, opacity: 1, transform: 'scale(1.06)', easing: 'ease-in' },
+                { offset: 1, opacity: 0, transform: 'scale(2.4)' }
+            ],
+            reveal
+        );
+        zoomIn.onfinish = () => title.hidePopover?.();
+    }
     let frameId: number;
     function render() {
         const time = Number(clock.currentTime);
@@ -144,18 +166,9 @@ export function revealCandidate(stage: HTMLElement, tier: AuctionMotion, onfinis
         draw(time, elapsed);
         frameId = requestAnimationFrame(render);
     }
-    const events = new AbortController();
-    const options = { signal: events.signal, capture: true };
-    board?.addEventListener('pointerdown', onfinish, options);
-    board?.addEventListener('keydown', onfinish, options);
-    document.addEventListener('visibilitychange', onfinish, options);
-    matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', onfinish, options);
-    window.addEventListener('resize', onfinish, options);
-    if (screen) window.addEventListener('scroll', onfinish, options);
     clock.onfinish = onfinish;
     render();
     return () => {
-        events.abort();
         cancelAnimationFrame(frameId);
         for (const animation of animations) animation.cancel();
     };

@@ -161,7 +161,7 @@ export type AuctionView = {
     openLotId?: string | null;
     openPriceHistory: { average: number; count: number } | null;
     // 공개 화면에는 현재 선수의 전용 연출 키만 보낸다.
-    openRoleMotion: 's-class' | null;
+    openRoleMotion: 's-class' | 'capybara' | null;
     // 열람용 이름순 명단이다. 실제 호명 순서는 서버에만 보관한다.
     queue: AuctionPlayer[];
     unsold: AuctionPlayer[];

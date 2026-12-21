@@ -5,13 +5,15 @@ import { selectAuctionRoleMotion } from '../src/lib/server/scrims/auction-role-m
 
 const rules = [
     { motion: 's-class', roleIds: ['910000000000000001', '910000000000000002'] },
-    { motion: 'champion', roleIds: ['910000000000000003'] }
+    { motion: 'capybara', roleIds: ['910000000000000003'] }
 ] as const;
 
-test('S급 역할은 낙찰 기록이 없거나 울트라 기준을 넘더라도 전용 연출 하나만 선택한다', () => {
-    const motion = selectAuctionRoleMotion(['910000000000000002'], rules);
+test('전용 역할은 낙찰 기록이 없거나 울트라 기준을 넘더라도 해당 연출 하나만 선택한다', () => {
     for (const history of [null, { average: 75, count: 2 }, { average: 450, count: 3 }]) {
-        assert.deepEqual(resolveAuctionMotion(history, motion), { source: 'role', id: 's-class' });
+        for (const { motion, roleIds } of rules) {
+            const selected = selectAuctionRoleMotion(roleIds, rules);
+            assert.deepEqual(resolveAuctionMotion(history, selected), { source: 'role', id: motion });
+        }
     }
 });
 
@@ -19,7 +21,7 @@ test('역할이 여러 개면 Discord의 반환 순서와 무관하게 먼저 �
     const held = ['910000000000000003', '910000000000000001'];
     assert.equal(selectAuctionRoleMotion(held, rules), 's-class');
     assert.equal(selectAuctionRoleMotion(held.toReversed(), rules), 's-class');
-    assert.equal(selectAuctionRoleMotion(held, rules.toReversed()), 'champion');
+    assert.equal(selectAuctionRoleMotion(held, rules.toReversed()), 'capybara');
 });
 
 test('설정이나 일치하는 역할이 없으면 여섯 가격 연출의 색과 시간을 그대로 쓴다', () => {

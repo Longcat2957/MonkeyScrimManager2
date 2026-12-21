@@ -48,7 +48,8 @@
 
     let bids = $state<Record<string, string>>({});
     let busy = $state(false);
-    let timerStart = $state(Date.now());
+    let entering = $state(false);
+    let timerStart = $state<number | null>(null);
     let now = $state(Date.now());
     let listOpen = $state(false);
     let candidateHeight = $state(0);
@@ -187,8 +188,11 @@
     const fullyAssigned = $derived(
         auction.teams.length > 0 && auction.teams.every((team) => team.members.length === TEAM_SIZE)
     );
-    const remainingMs = $derived(Math.min(TIMER_MS, Math.max(0, TIMER_MS - (now - timerStart))));
+    const remainingMs = $derived(
+        timerStart === null ? TIMER_MS : Math.min(TIMER_MS, Math.max(0, TIMER_MS - (now - timerStart)))
+    );
     const seconds = $derived(Math.ceil(remainingMs / 1000));
+    const running = $derived(timerStart !== null && seconds > 0);
     const STATUS = {
         setup: { text: '준비', state: 'theme' },
         in_progress: { text: '진행 중', state: 'warning' },
@@ -210,10 +214,10 @@
         ondrop: (id, teamId) => (id === open?.participantId ? assignCurrent(teamId) : assign(id, teamId))
     });
 
-    // 후보가 바뀌거나 입찰가가 바뀌면 타이머를 다시 채운다.
+    // 호명·재경매 연출이 끝나거나 생략된 순간부터 온전히 9초를 주고 입찰가 변경 시 다시 채운다.
     $effect(() => {
         void JSON.stringify(bids);
-        timerStart = Date.now();
+        timerStart = entering ? null : Date.now();
     });
 
     $effect(() => {
@@ -394,6 +398,7 @@
                                     roleMotion={auction.openRoleMotion}
                                     {controls}
                                     {drag}
+                                    bind:entering
                                     bind:height={candidateHeight}
                                 >
                                     {#snippet timer()}
@@ -412,7 +417,7 @@
                                                     <div
                                                         class="clock-fill h-full origin-left"
                                                         style:transform={`scaleX(${seconds / (TIMER_MS / 1000)})`}
-                                                        class:running={seconds > 0}
+                                                        class:running
                                                     ></div>
                                                 {/key}
                                             </div>
@@ -421,8 +426,9 @@
                                                 <strong
                                                     aria-hidden="true"
                                                     style:--duration={`${TIMER_MS}ms`}
-                                                    class:running={seconds > 0}
-                                                    class="clock-text shrink-0 text-xs text-ink tabular-nums"
+                                                    class:running
+                                                    class:text-error={seconds === 0}
+                                                    class="clock-text shrink-0 text-xs tabular-nums"
                                                     >{seconds}초</strong
                                                 >
                                             {/key}
@@ -641,7 +647,7 @@
 
     /* 남은 시간에 따라 파랑 → 주황 → 빨강으로 끊김 없이 물든다. 막대 안에는 빛이 반복해서 지나간다. */
     .clock-fill {
-        background-color: var(--color-error);
+        background-color: var(--color-nexus);
         background-image: linear-gradient(
             90deg,
             transparent,
@@ -661,9 +667,6 @@
     }
     .clock-text.running {
         animation: clock-hue-text var(--duration) linear forwards;
-    }
-    .clock-text:not(.running) {
-        color: var(--color-error);
     }
     @media (prefers-reduced-motion: no-preference) {
         .clock-fill.running {

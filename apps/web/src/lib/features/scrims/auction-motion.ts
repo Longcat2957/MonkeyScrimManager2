@@ -33,7 +33,11 @@ const auctionTiers = [
 ] as const;
 
 export type AuctionTier = (typeof auctionTiers)[number];
-export type AuctionMotion = AuctionTier | { id: NonNullable<AuctionView['openRoleMotion']> };
+const roleMotions = {
+    's-class': { source: 'role', id: 's-class' },
+    capybara: { source: 'role', id: 'capybara' }
+} as const;
+export type AuctionCardMotion = AuctionTier | (typeof roleMotions)['s-class'];
 
 export function auctionTier(history: AuctionView['openPriceHistory']): AuctionTier {
     const average = history?.average ?? 0;
@@ -41,11 +45,11 @@ export function auctionTier(history: AuctionView['openPriceHistory']): AuctionTi
 }
 
 // 역할 전용 연출이 있으면 가격 등급의 시간과 효과를 섞지 않고 그 연출만 선택한다.
-export function resolveAuctionMotion<Motion extends string>(
+export function resolveAuctionMotion(
     history: AuctionView['openPriceHistory'],
-    roleMotion: Motion | null
+    roleMotion: AuctionView['openRoleMotion']
 ) {
-    if (roleMotion) return { source: 'role', id: roleMotion } as const;
+    if (roleMotion) return roleMotions[roleMotion];
     return { source: 'price', ...auctionTier(history) } as const;
 }
 

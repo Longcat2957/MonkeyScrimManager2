@@ -45,21 +45,20 @@ async function fixture(t: TestContext) {
     return { ...f, setup, view, start, draw };
 }
 
-test('호명된 선수의 S급 연출만 운영자와 관전자에게 동일하게 공개한다', async (t) => {
+test('호명된 선수의 역할 연출 하나만 공개하고 카피바라를 S급보다 우선한다', async (t) => {
     const f = await fixture(t);
     await f.start();
     assert.equal((await f.view()).openRoleMotion, null);
     await f.draw();
     const open = (await f.view()).openLot!;
     const roleId = '910000000000000008';
+    const capybaraId = '910000000000000009';
     const member = (userId: string) =>
         and(eq(schema.guildMembers.guildId, f.guildId), eq(schema.guildMembers.userId, userId));
-    await f.db.insert(schema.guildDiscordRoles).values({
-        guildId: f.guildId,
-        roleId,
-        name: 'S급',
-        position: 1
-    });
+    await f.db.insert(schema.guildDiscordRoles).values([
+        { guildId: f.guildId, roleId, name: 'S급', position: 1 },
+        { guildId: f.guildId, roleId: capybaraId, name: '카피바라', position: 2 }
+    ]);
     const synced = { roleIds: [roleId], syncedAt: new Date() };
     await f.db.update(schema.guildMembers).set(synced).where(member(f.manager.userId));
     assert.equal((await f.view()).openRoleMotion, null);
@@ -69,6 +68,14 @@ test('호명된 선수의 S급 연출만 운영자와 관전자에게 동일하�
     for (const view of [publicView, managerView]) {
         assert.equal(view?.openRoleMotion, 's-class');
         assert.ok(!JSON.stringify(view).includes(roleId));
+    }
+    for (const roleIds of [[capybaraId], [roleId, capybaraId], [capybaraId, roleId]]) {
+        await f.db.update(schema.guildMembers).set({ roleIds }).where(member(open.userId!));
+        const manager = await getAuction(f.db, f.manager, f.guildId, f.scrimId, f.access);
+        for (const view of [await f.view(), manager]) {
+            assert.equal(view?.openRoleMotion, 'capybara');
+            assert.ok(!JSON.stringify(view).includes(capybaraId));
+        }
     }
     await f.db.update(schema.guildMembers).set({ roleIds: [] }).where(member(open.userId!));
     assert.equal((await f.view()).openRoleMotion, null);

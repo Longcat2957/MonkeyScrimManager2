@@ -4,6 +4,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import { resolveAuctionMotion } from '#lib/features/scrims/auction-motion.ts';
+    import AuctionCapybara from './AuctionCapybara.svelte';
     import AuctionReveal from './AuctionReveal.svelte';
     import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
@@ -29,6 +30,7 @@
         passAction,
         retry,
         entrance,
+        entering = $bindable(false),
         height = $bindable(0)
     }: {
         player: AuctionPlayer;
@@ -44,6 +46,7 @@
         retry: boolean;
         // 방금 후보 풀에서 호명된 카드인지. 처음 열거나 새로고침한 화면에서는 등장 장면을 재생하지 않는다.
         entrance: boolean;
+        entering?: boolean;
         height?: number;
     } = $props();
 
@@ -51,15 +54,36 @@
     // 동작 줄이기에서는 뒤집지 않고 같은 자리에서 교차 페이드한다. 처음 그릴 때는 재생하지 않는다.
     let toggled = $state(false);
     const tier = $derived(resolveAuctionMotion(price, roleMotion));
-    let staging = $state(false);
+    const staging = $derived(entering && !retry);
     let card: HTMLDivElement;
     let turn: Animation | undefined;
     const position = $derived(auctionPosition(player));
     const points = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 0 });
 
+    function finishEntrance() {
+        entering = false;
+    }
+
+    // 전체 화면 연출도 경매판 조작을 가로채지 않고 첫 입력에서 바로 끝낸다.
+    $effect(() => {
+        if (!staging) return;
+        const events = new AbortController();
+        const options = { signal: events.signal, capture: true };
+        // 다음 후보 버튼이 비활성화되면 포커스가 경매판 밖으로 옮겨질 수 있다.
+        const fullscreen = card.querySelector('[popover]');
+        const target = fullscreen ? document : card.closest('.auction-live-grid');
+        target?.addEventListener('pointerdown', finishEntrance, options);
+        target?.addEventListener('keydown', finishEntrance, options);
+        document.addEventListener('visibilitychange', finishEntrance, options);
+        matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', finishEntrance, options);
+        window.addEventListener('resize', finishEntrance, options);
+        if (fullscreen) window.addEventListener('scroll', finishEntrance, options);
+        return () => events.abort();
+    });
+
     // 카드 전체가 세로축으로 뒤집힌다. 회전은 다른 모션보다 빠르게(약 0.5초) 끝낸다. 옆면이 되는 순간 앞·뒷면을 바꾸고 나머지 반을 돌아 정면으로 온다.
     function toggle() {
-        staging = false;
+        entering = false;
         turn?.cancel();
         if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
             toggled = true;
@@ -89,9 +113,10 @@
 
     // 매물 하나당 최초 한 번만 재생한다. 전적 갱신과 상세 보기에는 같은 카드를 유지한다.
     onMount(() => {
-        if (!entrance || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        entering = entrance && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!entering) return;
         if (retry) {
-            card.animate(
+            const arrival = card.animate(
                 [
                     { opacity: 0.6, transform: 'translateY(12px)' },
                     { opacity: 1, transform: 'none' }
@@ -101,11 +126,14 @@
                     easing: 'ease-out'
                 }
             );
-            return;
+            arrival.onfinish = finishEntrance;
+            return () => arrival.cancel();
         }
-        staging = true;
     });
-    onDestroy(() => turn?.cancel());
+    onDestroy(() => {
+        entering = false;
+        turn?.cancel();
+    });
 </script>
 
 {#snippet priceSummary()}
@@ -149,7 +177,11 @@
                 class:swap={toggled}
             >
                 {#if staging}
-                    <AuctionReveal {tier} {position} onfinish={() => (staging = false)} />
+                    {#if tier.id === 'capybara'}
+                        <AuctionCapybara {player} onfinish={finishEntrance} />
+                    {:else}
+                        <AuctionReveal {tier} {position} onfinish={finishEntrance} />
+                    {/if}
                 {/if}
                 <div class="flex min-w-0 items-center gap-3">
                     <!-- 상황판 위의 선수 말. 낙찰·배치·유찰 장면에서 이 초상이 자리를 옮긴다. -->

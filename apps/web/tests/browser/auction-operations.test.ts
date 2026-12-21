@@ -37,7 +37,11 @@ async function capture(page: Page, name: string) {
 }
 
 // 공개 이름을 검증하는 후보는 같은 서버의 활성 사용자와 연결한다. 사용자 없는 과거 이름은 공개하지 않는다.
-async function linkAuctionNames(db: Database, people: { id: string; displayName: string }[]) {
+async function linkAuctionNames(
+    db: Database,
+    people: { id: string; displayName: string }[],
+    roleIds: string[] = []
+) {
     const users = people.map((person, index) => ({
         id: String(970000000000002100n + BigInt(index)),
         username: person.displayName
@@ -45,7 +49,9 @@ async function linkAuctionNames(db: Database, people: { id: string; displayName:
     await db.insert(schema.users).values(users);
     await db
         .insert(schema.guildMembers)
-        .values(users.map((user) => ({ guildId: HTTP_IDS.guild, userId: user.id, syncedAt: new Date() })));
+        .values(
+            users.map((user) => ({ guildId: HTTP_IDS.guild, userId: user.id, roleIds, syncedAt: new Date() }))
+        );
     for (const [index, person] of people.entries())
         await db
             .update(schema.scrimParticipants)
@@ -827,7 +833,98 @@ for (const width of [1440, 390]) {
     );
 }
 
-test('관전 중 전설부터 전체 화면을 쓰고 등급명은 숨기며 동작 줄이기에서는 연출을 생략한다', async (t) => {
+test('S급 호명이 끝날 때까지 진행자의 입찰 시간과 막대가 9초로 유지된다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 1440, userId: HTTP_IDS.manager });
+    const a = await prepareHttpAuctionFixture(f);
+    const roleId = '910000000000000001';
+    await f.db
+        .insert(schema.guildDiscordRoles)
+        .values({ guildId: HTTP_IDS.guild, roleId, name: 'S급', position: 1 });
+    await linkAuctionNames(f.db, a.people, [roleId]);
+    assertAction(await a.setup(), 200);
+    assertAction(await a.action('start'), 200);
+    const { page } = f;
+    await page.clock.install();
+    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: '다음 후보' }).click();
+    const stage = page.locator('[data-staging]');
+    const bar = page.getByRole('progressbar', { name: '남은 입찰 조정 시간' });
+    const fill = bar.locator(':scope > div');
+    await stage.getByText('S급', { exact: true }).waitFor();
+    // 실제 카드 애니메이션과 별개로 진행자의 시계만 앞당긴다.
+    await page.clock.fastForward(4500);
+    assert.equal(await bar.getAttribute('aria-valuenow'), '9');
+    assert.equal(await fill.evaluate((node) => node.getAnimations().length), 0);
+    assert.equal((await fill.boundingBox())!.width, (await bar.boundingBox())!.width);
+    await stage.waitFor({ state: 'detached' });
+    assert.equal(await bar.getAttribute('aria-valuenow'), '9');
+    assert.ok(await fill.evaluate((node) => node.getAnimations().length > 0));
+    await page.clock.fastForward(1300);
+    assert.equal(await bar.getAttribute('aria-valuenow'), '8');
+    await page.clock.fastForward(8000);
+    assert.equal(await bar.getAttribute('aria-valuenow'), '0');
+    assert.deepEqual(f.errors, []);
+});
+
+test('카피바라 호명은 온천에서 선수 카드를 공개하고 첫 입력에 즉시 입찰로 넘어간다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.manager });
+    const a = await prepareHttpAuctionFixture(f);
+    const roleId = '910000000000000002';
+    await f.db
+        .insert(schema.guildDiscordRoles)
+        .values({ guildId: HTTP_IDS.guild, roleId, name: '카피바라', position: 1 });
+    await linkAuctionNames(f.db, a.people, [roleId]);
+    assertAction(await a.setup(), 200);
+    assertAction(await a.action('start'), 200);
+    const { page } = f;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    const next = page.getByRole('button', { name: '다음 후보' });
+    await next.click();
+    const card = page.locator('[data-tier="capybara"]');
+    const cutaway = card.locator('[popover]:popover-open');
+    await cutaway.waitFor();
+    assert.equal(await cutaway.locator('canvas').count(), 2);
+    assert.doesNotMatch(await cutaway.innerText(), /S급|아삭|쩝/);
+    const duration = await cutaway.evaluate((screen) => {
+        const clock = screen.getAnimations()[0]!;
+        for (const animation of screen.getAnimations({ subtree: true })) animation.currentTime = 3200;
+        return clock.effect!.getTiming().duration;
+    });
+    assert.equal(duration, 5000);
+    assert.equal(
+        await cutaway.locator('strong').innerText(),
+        await card.locator('[data-player-name]').innerText()
+    );
+    assert.equal(await card.getByRole('progressbar').getAttribute('aria-valuenow'), '9');
+    await assertNoOverflow(page, '카피바라 호명');
+    const input = page.getByRole('textbox', { name: '1팀 입찰가', exact: true });
+    await input.pressSequentially('25');
+    await cutaway.waitFor({ state: 'detached' });
+    assert.equal(await input.inputValue(), '25');
+    await card.getByText('9초', { exact: true }).waitFor();
+    const pass = page.getByRole('button', { name: '유찰', exact: true });
+    await pass.click();
+    await card.waitFor({ state: 'detached' });
+    await next.click();
+    await cutaway.waitFor();
+    await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press('Escape');
+    await cutaway.waitFor({ state: 'detached', timeout: 1000 });
+    await card.getByText('9초', { exact: true }).waitFor();
+    await pass.click();
+    await card.waitFor({ state: 'detached' });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await next.click();
+    await card.waitFor();
+    assert.equal(await card.locator('[popover]').count(), 0);
+    await card.getByText('8초', { exact: true }).waitFor();
+    assert.deepEqual(f.errors, []);
+});
+
+test('관전 중 전설부터 전체 화면을 쓰고 가격 등급명은 숨기며 동작 줄이기에서는 연출을 생략한다', async (t) => {
     const f = await createBrowserFixture(t, { width: 1440 });
     const a = await prepareHttpAuctionFixture(f);
     assertAction(await a.setup(), 200);
@@ -885,11 +982,16 @@ test('관전 중 전설부터 전체 화면을 쓰고 등급명은 숨기며 동
     await mirror.waitFor();
     await screen.waitFor();
     assert.equal(await screen.count(), 1);
-    assert.doesNotMatch(await mirror.innerText(), gradeNames);
+    const title = mirror.getByText('S급', { exact: true });
+    await title.waitFor();
+    const bounds = await title.boundingBox();
+    assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - 195) < 1);
+    assert.ok(Math.abs(bounds.y + bounds.height / 2 - 422) < 1);
     await assertNoOverflow(page, '역할 전용 연출');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await screen.waitFor({ state: 'detached' });
     assert.equal(await mirror.count(), 1);
+    assert.doesNotMatch(await mirror.innerText(), gradeNames);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     assertAction(await a.action('revert'), 200);
     await refresh.click();

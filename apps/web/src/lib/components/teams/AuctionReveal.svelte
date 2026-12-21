@@ -2,7 +2,7 @@
     import { onMount } from 'svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import { formatMmr, type auctionPosition } from '#lib/features/scrims/formation.ts';
-    import type { AuctionMotion } from '#lib/features/scrims/auction-motion.ts';
+    import type { AuctionCardMotion } from '#lib/features/scrims/auction-motion.ts';
     import { revealCandidate } from '#lib/features/scrims/auction-reveal.ts';
 
     let {
@@ -10,7 +10,7 @@
         position,
         onfinish
     }: {
-        tier: AuctionMotion;
+        tier: AuctionCardMotion;
         position: ReturnType<typeof auctionPosition>;
         onfinish: () => void;
     } = $props();
@@ -30,6 +30,9 @@
 >
     {#if tier.id === 'legendary' || tier.id === 'ultra' || tier.id === 's-class'}
         <canvas popover="manual" aria-hidden="true"></canvas>
+    {/if}
+    {#if tier.id === 's-class'}
+        <div popover="manual" class="mirror-title">S급</div>
     {/if}
     <div class="stand">
         <div class="boards">
@@ -287,12 +290,42 @@
         width: 100%;
         height: 100%;
     }
-    canvas[popover] {
+    [popover] {
         position: fixed;
         pointer-events: none;
-        margin: 0;
         border: 0;
         padding: 0;
         background: transparent;
+    }
+    canvas[popover] {
+        margin: 0;
+    }
+    .mirror-title {
+        inset: 0;
+        margin: auto;
+        padding-bottom: 0.12em;
+        overflow: visible;
+        user-select: none;
+        color: #f3fcff;
+        font-size: clamp(4rem, 18vmin, 9rem);
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        line-height: 1;
+        white-space: nowrap;
+        text-shadow:
+            0 0.025em 0 #94bced,
+            0 0.05em 0 #534981,
+            0 0.08em 0.14em #080d25,
+            0 0.1em 0.55em #151434;
+    }
+    .mirror-title::first-letter {
+        font-size: 1.18em;
+    }
+    .mirror-title::before {
+        content: '';
+        position: absolute;
+        z-index: -1;
+        inset: -0.65em -1em;
+        background: radial-gradient(ellipse, #080d25ed 15%, #080d2599 42%, transparent 71%);
     }
 </style>
