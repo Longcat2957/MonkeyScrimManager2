@@ -1,8 +1,10 @@
 <script lang="ts">
-    import { flushSync, onDestroy, type Snippet } from 'svelte';
+    import { flushSync, onDestroy, onMount, type Snippet } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
+    import { resolveAuctionMotion } from '#lib/features/scrims/auction-motion.ts';
+    import AuctionReveal from './AuctionReveal.svelte';
     import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
         auctionPosition,
@@ -20,6 +22,7 @@
         profile,
         now,
         price,
+        roleMotion,
         controls,
         drag,
         timer,
@@ -32,6 +35,7 @@
         profile: AuctionView['openProfile'];
         now: number;
         price: AuctionView['openPriceHistory'];
+        roleMotion: AuctionView['openRoleMotion'];
         controls: boolean;
         drag: DragState;
         timer: Snippet;
@@ -46,8 +50,8 @@
     let details = $state(false);
     // 동작 줄이기에서는 뒤집지 않고 같은 자리에서 교차 페이드한다. 처음 그릴 때는 재생하지 않는다.
     let toggled = $state(false);
-    // 한 번 뒤집은 뒤에는 앞면이 다시 그려져도 호명 때의 초상 등장과 핑을 재생하지 않는다.
-    let flipped = $state(false);
+    const tier = $derived(resolveAuctionMotion(price, roleMotion));
+    let staging = $state(false);
     let card: HTMLDivElement;
     let turn: Animation | undefined;
     const position = $derived(auctionPosition(player));
@@ -55,8 +59,8 @@
 
     // 카드 전체가 세로축으로 뒤집힌다. 회전은 다른 모션보다 빠르게(약 0.5초) 끝낸다. 옆면이 되는 순간 앞·뒷면을 바꾸고 나머지 반을 돌아 정면으로 온다.
     function toggle() {
+        staging = false;
         turn?.cancel();
-        flipped = true;
         if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
             toggled = true;
             details = !details;
@@ -83,6 +87,24 @@
         };
     }
 
+    // 매물 하나당 최초 한 번만 재생한다. 전적 갱신과 상세 보기에는 같은 카드를 유지한다.
+    onMount(() => {
+        if (!entrance || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (retry) {
+            card.animate(
+                [
+                    { opacity: 0.6, transform: 'translateY(12px)' },
+                    { opacity: 1, transform: 'none' }
+                ],
+                {
+                    duration: 350,
+                    easing: 'ease-out'
+                }
+            );
+            return;
+        }
+        staging = true;
+    });
     onDestroy(() => turn?.cancel());
 </script>
 
@@ -106,37 +128,38 @@
         bind:this={card}
         bind:clientHeight={height}
         data-lot-card
-        class:called={entrance}
+        data-tier={tier.id}
+        data-staging={staging || undefined}
+        style:--accent={`var(--color-auction-${tier.id})`}
         role="group"
         aria-label={`현재 매물 ${player.displayName}`}
         draggable={controls && !details}
         ondragstart={(event) => drag.start(event, player.participantId)}
         ondragend={() => drag.end()}
         class={[
-            'summary panel relative flex h-full flex-col gap-2 overflow-hidden bg-selected px-3 py-2 xl:min-h-92 xl:p-4',
+            'summary panel relative isolate flex h-full flex-col gap-2 overflow-hidden px-3 py-2 xl:min-h-92 xl:p-4',
             controls && !details && 'cursor-grab active:cursor-grabbing',
-            drag.id === player.participantId ? 'border-nexus opacity-70' : 'border-nexus/40'
+            drag.id === player.participantId && 'opacity-70'
         ]}
     >
         {#if controls}{@render timer()}{/if}
         {#key details}<div
-                class="relative grid min-w-0 flex-1 content-between gap-3"
+                class="face relative grid min-w-0 flex-1 content-between gap-3"
                 class:show-back={details}
                 class:swap={toggled}
             >
+                {#if staging}
+                    <AuctionReveal {tier} {position} onfinish={() => (staging = false)} />
+                {/if}
                 <div class="flex min-w-0 items-center gap-3">
                     <!-- 상황판 위의 선수 말. 낙찰·배치·유찰 장면에서 이 초상이 자리를 옮긴다. -->
-                    <div
-                        class="portrait"
-                        class:ping={entrance && !flipped}
-                        class:rising={entrance && !flipped}
-                        data-token={player.participantId}
-                    >
+                    <div class="portrait" data-token={player.participantId}>
                         <PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="lg" />
                     </div>
                     <div class="min-w-0">
                         <p
-                            class="text-2xl leading-tight font-bold tracking-tight wrap-anywhere xl:text-[1.75rem]"
+                            data-player-name
+                            class="w-fit max-w-full text-2xl leading-tight font-bold tracking-tight wrap-anywhere xl:text-[1.75rem]"
                         >
                             {player.displayName}
                         </p>
@@ -236,6 +259,7 @@
     .portrait {
         flex: none;
         pointer-events: none;
+        border-radius: var(--radius-form);
     }
     .badges {
         margin-top: 0.25rem;
@@ -274,81 +298,32 @@
         }
     }
 
-    /* 호명: 카드가 후보 풀 쪽(아래)에서 올라오고, 초상이 뒤따라 자리를 잡으며, 카드 바탕의 시안색이 가라앉는다.
-       경매의 가장 큰 장면이라 공통 시간보다 25% 느리게(--called-pace) 재생한다. */
-    .called {
-        --called-pace: 1.25;
-        animation:
-            called-rise calc(var(--duration-enter) * var(--called-pace)) var(--ease-arrive) both,
-            called-tint calc(var(--duration-settle) * var(--called-pace)) ease-out;
+    .summary {
+        --edge: color-mix(in srgb, var(--accent) 72%, var(--color-ink));
+        border-color: color-mix(in srgb, var(--accent) 55%, var(--color-line));
+        background:
+            linear-gradient(155deg, color-mix(in srgb, var(--accent) 14%, transparent), transparent 44%),
+            var(--color-surface);
     }
-    .called .portrait.rising {
-        /* 카드 바탕이 시안색으로 물든 동안에도 보이도록 글자색 링을 쓴다. */
-        --ping-color: var(--color-ink);
-        --ping-delay: calc(300ms * var(--called-pace));
-        --ping-gap: calc(240ms * var(--called-pace));
-        --ping-duration: calc(var(--duration-settle) * var(--called-pace));
-        animation: called-token calc(var(--duration-enter) * var(--called-pace)) var(--ease-arrive)
-            calc(160ms * var(--called-pace)) both;
-    }
-    /* 카드가 자리를 잡는 동안 시안 빛줄기가 한 번 지나간다. */
-    .called::after {
+    .summary::before {
         content: '';
         position: absolute;
+        z-index: -1;
         inset: 0;
+        background: url('../../assets/auction/foil.webp') center / cover;
+        mix-blend-mode: luminosity;
+        opacity: 0.08;
         pointer-events: none;
-        background: linear-gradient(
-            105deg,
-            transparent 35%,
-            color-mix(in srgb, var(--color-nexus) 30%, transparent) 50%,
-            transparent 65%
-        );
-        transform: translateX(110%);
-        animation: called-glint calc(var(--duration-move) * var(--called-pace)) ease-in-out
-            calc(120ms * var(--called-pace)) both;
     }
-    @media (prefers-reduced-motion: reduce) {
-        .called {
-            animation:
-                called-fade calc(var(--duration-state) * var(--called-pace)) ease-out both,
-                called-tint calc(var(--duration-settle) * var(--called-pace)) ease-out;
-        }
-        .called .portrait.rising {
-            animation: none;
-        }
-        .called::after {
-            display: none;
-        }
+    .portrait {
+        box-shadow:
+            0 0 0 2px var(--color-surface),
+            0 0 0 3px var(--edge);
     }
-    @keyframes called-glint {
-        from {
-            transform: translateX(-110%);
-        }
-        to {
-            transform: translateX(110%);
-        }
-    }
-    @keyframes called-rise {
-        from {
-            opacity: 0;
-            transform: translateY(3rem);
-        }
-    }
-    @keyframes called-fade {
-        from {
-            opacity: 0;
-        }
-    }
-    @keyframes called-token {
-        from {
-            opacity: 0;
-            transform: translateY(1.5rem) scale(0.7);
-        }
-    }
-    @keyframes called-tint {
-        from {
-            background-color: color-mix(in srgb, var(--color-nexus) 34%, var(--color-surface));
-        }
+    [data-staging] :is(.portrait, [data-player-name]) {
+        position: relative;
+        z-index: 2;
+        pointer-events: none;
     }
     @media (prefers-reduced-motion: reduce) {
         .swap {

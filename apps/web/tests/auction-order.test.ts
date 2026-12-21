@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { auctionTier } from '../src/lib/features/scrims/auction-motion.ts';
 import { orderAuctionCandidates } from '../src/lib/server/scrims/auction-order.ts';
+
+test('후보 등급은 반올림 전 평균이 기준점에 도달할 때 바뀌며 기록이 없으면 일반이다', () => {
+    assert.equal(auctionTier(null).id, 'common');
+    const tiers = [
+        [0, 'common'],
+        [75, 'uncommon'],
+        [150, 'rare'],
+        [225, 'epic'],
+        [300, 'legendary'],
+        [400, 'ultra']
+    ] as const;
+    for (const [i, [average, id]] of tiers.entries()) {
+        assert.equal(auctionTier({ average, count: 1 }).id, id);
+        if (i > 0) {
+            assert.equal(auctionTier({ average: average - 0.01, count: 100 }).id, tiers[i - 1]![1]);
+        }
+    }
+    assert.equal(auctionTier({ average: 750, count: 1 }).id, 'ultra');
+});
 
 for (const n of [8, 16]) {
     test(`${n}명 후보의 모든 순위·순번은 선형 호명 확률을 따른다`, () => {

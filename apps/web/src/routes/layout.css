@@ -55,6 +55,16 @@
     --ease-leave: cubic-bezier(0.4, 0, 1, 1);
 }
 
+@theme static {
+    --color-auction-common: #a3b0be;
+    --color-auction-uncommon: #26d678;
+    --color-auction-rare: #2485ff;
+    --color-auction-epic: #a44bff;
+    --color-auction-legendary: #ff8617;
+    --color-auction-ultra: #ff233e;
+    --color-auction-s-class: #afcaff;
+}
+
 @layer base {
     html {
         --app-header-height: 3.375rem;

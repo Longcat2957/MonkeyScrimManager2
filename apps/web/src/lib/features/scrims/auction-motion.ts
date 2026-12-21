@@ -21,6 +21,34 @@ export type AuctionScene = {
 export const teamPlace = (teamId: string): AuctionPlace => `team:${teamId}`;
 export const isPool = (place: AuctionPlace) => place === 'queue' || place === 'unsold';
 
+// 호명 시점의 역대 유상 낙찰 평균을 표시용 반올림 전에 비교한다.
+const common = { id: 'common', minimum: 0, reveal: 130, duration: 1000 } as const;
+const auctionTiers = [
+    { id: 'ultra', minimum: 400, reveal: 2500, duration: 4400 },
+    { id: 'legendary', minimum: 300, reveal: 1600, duration: 3200 },
+    { id: 'epic', minimum: 225, reveal: 520, duration: 1800 },
+    { id: 'rare', minimum: 150, reveal: 400, duration: 1550 },
+    { id: 'uncommon', minimum: 75, reveal: 260, duration: 1250 },
+    common
+] as const;
+
+export type AuctionTier = (typeof auctionTiers)[number];
+export type AuctionMotion = AuctionTier | { id: NonNullable<AuctionView['openRoleMotion']> };
+
+export function auctionTier(history: AuctionView['openPriceHistory']): AuctionTier {
+    const average = history?.average ?? 0;
+    return auctionTiers.find((tier) => average >= tier.minimum) ?? common;
+}
+
+// 역할 전용 연출이 있으면 가격 등급의 시간과 효과를 섞지 않고 그 연출만 선택한다.
+export function resolveAuctionMotion<Motion extends string>(
+    history: AuctionView['openPriceHistory'],
+    roleMotion: Motion | null
+) {
+    if (roleMotion) return { source: 'role', id: roleMotion } as const;
+    return { source: 'price', ...auctionTier(history) } as const;
+}
+
 function places(view: AuctionView) {
     const map = new Map<string, AuctionPlace>();
     if (view.openLot) map.set(view.openLot.participantId, 'lot');

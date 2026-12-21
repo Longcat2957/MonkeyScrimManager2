@@ -430,15 +430,8 @@ test(
         const candidate = f.page.getByRole('group', { name: /^현재 매물 / });
         const bid = f.page.getByRole('textbox', { name: '2팀 입찰가', exact: true });
         await candidate.waitFor();
-        // 호명 장면에서 카드가 올라오는 중에는 위치가 바뀌므로 등장 애니메이션이 끝난 뒤 잰다.
-        await candidate.evaluate((node) =>
-            Promise.all(
-                node
-                    .getAnimations({ subtree: true })
-                    .filter((animation) => (animation as CSSAnimation).animationName?.includes('called'))
-                    .map((animation) => animation.finished)
-            )
-        );
+        assert.equal(await candidate.getAttribute('data-tier'), 'common');
+        await f.page.locator('[data-staging]').waitFor({ state: 'detached' });
         assert.equal(await footer.evaluate((node) => node.getBoundingClientRect().top + scrollY), beforeDraw);
         await bid.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
         await bid.focus();
@@ -651,7 +644,19 @@ test('관리자는 첫 후보 추첨과 직전 작업 취소를 키보드로 실
         await next.click();
         assert.equal((await response).status(), 200);
         if (index === 0) {
-            await f.page.getByRole('textbox', { name: '1팀 입찰가', exact: true }).fill('15');
+            const stage = f.page.locator('[data-staging] canvas:not([popover])');
+            assert.equal(await f.page.locator('canvas[popover]').count(), 0);
+            const bid = f.page.getByRole('textbox', { name: '1팀 입찰가', exact: true });
+            const timer = f.page.getByRole('progressbar', { name: '남은 입찰 조정 시간' });
+            const stageBox = await stage.boundingBox();
+            const timerBox = await timer.boundingBox();
+            const bidBox = await bid.boundingBox();
+            assert.ok(stageBox && timerBox && bidBox);
+            assert.ok(stageBox.y >= timerBox.y + timerBox.height);
+            assert.ok(stageBox.x + stageBox.width <= bidBox.x);
+            await bid.pressSequentially('15');
+            assert.equal(await stage.count(), 0);
+            assert.equal(await bid.inputValue(), '15');
             const awarded = f.page.waitForResponse((reply) => reply.url().endsWith('?/award'));
             await f.page.getByRole('button', { name: '낙찰 1팀', exact: true }).click();
             assert.equal((await awarded).status(), 200);
@@ -776,6 +781,109 @@ for (const width of [1440, 390]) {
         }
     );
 }
+
+test('관전 중 전설부터 전체 화면을 쓰고 등급명은 숨기며 동작 줄이기에서는 연출을 생략한다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 1440 });
+    const a = await prepareHttpAuctionFixture(f);
+    assertAction(await a.setup(), 200);
+    assertAction(await a.action('start'), 200);
+    const { page } = f;
+    let average = 400;
+    let roleMotion: string | null = null;
+    await page.route('**/auction/live', async (route) => {
+        const response = await route.fetch({
+            headers: { ...route.request().headers(), 'x-forwarded-proto': 'https' }
+        });
+        const data = await response.json();
+        data.auction.openPriceHistory = { average, count: 1 };
+        data.auction.openRoleMotion = roleMotion;
+        await route.fulfill({ response, json: data });
+    });
+    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    const refresh = page.getByRole('button', { name: '새로고침', exact: true });
+    const scene = page.locator('[data-staging] canvas:not([popover])');
+    const screen = page.locator('[data-staging] canvas[popover]');
+    const entrance = () =>
+        page.locator('[data-staging] .pass').evaluate((card) => {
+            const effect = card.getAnimations()[0]!.effect as KeyframeEffect;
+            const first = effect.getKeyframes()[0]!;
+            return { duration: effect.getTiming().duration, transform: String(first.transform) };
+        });
+    const gradeNames = /일반|고급|희귀|레어|에픽|전설|울트라|S급/;
+    assertAction(await a.action('draw'), 200);
+    await refresh.click();
+    await page.locator('[data-tier="ultra"]').waitFor();
+    await scene.waitFor();
+    const strike = await entrance();
+    assert.equal(strike.duration, 4400);
+    assert.match(strike.transform, /translateY\(-/);
+    assert.doesNotMatch(await page.locator('[data-lot-card]').innerText(), gradeNames);
+    assert.deepEqual(await screen.boundingBox(), { x: 0, y: 0, ...page.viewportSize() });
+    assert.equal(await screen.evaluate((node) => getComputedStyle(node).pointerEvents), 'none');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await scene.waitFor({ state: 'detached' });
+    assert.equal(await screen.count(), 0);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.getByRole('button', { name: '상세 보기' }).click();
+    await page.getByRole('button', { name: '상세 접기' }).click();
+    await page.getByRole('button', { name: '상세 보기' }).waitFor();
+    assert.equal(await scene.count(), 0);
+
+    assertAction(await a.action('revert'), 200);
+    await refresh.click();
+    await page.getByText('후보 대기', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    roleMotion = 's-class';
+    assertAction(await a.action('draw'), 200);
+    await refresh.click();
+    const mirror = page.locator('[data-tier="s-class"]');
+    await mirror.waitFor();
+    await screen.waitFor();
+    assert.equal(await screen.count(), 1);
+    assert.doesNotMatch(await mirror.innerText(), gradeNames);
+    await assertNoOverflow(page, '역할 전용 연출');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await screen.waitFor({ state: 'detached' });
+    assert.equal(await mirror.count(), 1);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    assertAction(await a.action('revert'), 200);
+    await refresh.click();
+    await page.getByText('후보 대기', { exact: true }).waitFor();
+    roleMotion = null;
+    average = 225;
+    assertAction(await a.action('draw'), 200);
+    await refresh.click();
+    await page.locator('[data-tier="epic"]').waitFor();
+    await scene.waitFor();
+    assert.equal(await screen.count(), 0);
+    assert.doesNotMatch(await page.locator('[data-lot-card]').innerText(), gradeNames);
+    assertAction(await a.action('revert'), 200);
+    await refresh.click();
+    await page.getByText('후보 대기', { exact: true }).waitFor();
+    average = 300;
+    assertAction(await a.action('draw'), 200);
+    await refresh.click();
+    await page.locator('[data-tier="legendary"]').waitFor();
+    await screen.waitFor();
+    const gates = await entrance();
+    assert.equal(gates.duration, 3200);
+    assert.match(gates.transform, /^scale\(0\./);
+    await page.getByRole('button', { name: '상세 보기' }).click();
+    await screen.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: '상세 접기' }).waitFor();
+    assertAction(await a.action('revert'), 200);
+    await refresh.click();
+    await page.getByText('후보 대기', { exact: true }).waitFor();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assertAction(await a.action('draw'), 200);
+    await refresh.click();
+    await page.locator('[data-tier="legendary"]').waitFor();
+    assert.equal(await scene.count(), 0);
+    assert.equal(await screen.count(), 0);
+    assert.doesNotMatch(await page.locator('[data-lot-card]').innerText(), gradeNames);
+    await assertNoOverflow(page, '호명 카드');
+    assert.deepEqual(f.errors, []);
+});
 
 test('공개 후보 상세는 프로필이 사라져도 낙찰가와 빈 이력을 표시한다', { timeout: 60_000 }, async (t) => {
     const f = await createBrowserFixture(t, { width: 390 });

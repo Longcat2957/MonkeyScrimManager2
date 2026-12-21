@@ -387,10 +387,11 @@
                                 <AuctionCandidateCard
                                     player={open}
                                     retry={scene?.from === 'unsold' && scene.to === 'lot' && !scene.revert}
-                                    entrance={scene?.to === 'lot' && isPool(scene.from)}
+                                    entrance={scene?.to === 'lot' && isPool(scene.from) && !scene.revert}
                                     profile={auction.openProfile}
                                     {now}
                                     price={auction.openPriceHistory}
+                                    roleMotion={auction.openRoleMotion}
                                     {controls}
                                     {drag}
                                     bind:height={candidateHeight}

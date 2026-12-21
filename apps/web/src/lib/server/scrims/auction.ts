@@ -19,6 +19,7 @@ import { enqueueAuctionJobs } from '../riot/auction-cache.ts';
 import { byCandidateName, orderAuctionCandidates } from './auction-order.ts';
 import { readCaptainRecords } from '../stats/captain-records.ts';
 import { readAuctionPriceHistory } from './auction-prices.ts';
+import { readAuctionRoleMotion } from './auction-role-motion.ts';
 import {
     auctionPlayerLanes,
     auctionTargetProfile,
@@ -260,6 +261,9 @@ export async function getAuction(
                 })),
                 openLot,
                 openLotId: state.open?.id ?? null,
+                openRoleMotion: await readAuctionRoleMotion(tx, guildId, openParticipant, [
+                    { motion: 's-class', roleName: 'S급' }
+                ]),
                 openPriceHistory: price
                     ? { average: price.auctionAveragePrice, count: price.auctionPurchaseCount }
                     : null,

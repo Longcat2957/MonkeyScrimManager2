@@ -463,6 +463,7 @@ export async function getMockAuction(
         })),
         openLot,
         openPriceHistory: total ? { average: total.sum / total.count, count: total.count } : null,
+        openRoleMotion: null,
         openProfile: openLot ? mockProfile(openLot, champion) : null,
         queue: state.queue.map(pick).sort(byCandidateName),
         unsold: state.unsold.map(pick),
