@@ -584,11 +584,15 @@ test(
             .getByRole('group', { name: '준결승 경기 방식', exact: true })
             .getByRole('radio', { name: '3전 2선승', exact: true, checked: true })
             .waitFor();
-        await f.page.getByRole('button', { name: '1팀', exact: true }).press('Enter');
+        const firstTeam = f.page.getByRole('button', { name: '1팀', exact: true });
+        const semiB = f.page.getByRole('article', { name: '준결승 B', exact: true });
+        const before = await semiB.boundingBox();
+        await firstTeam.press('Enter');
         await f.page.getByRole('button', { name: '1팀', exact: true, pressed: true }).waitFor();
+        assert.equal((await semiB.boundingBox())?.y, before?.y);
         const target = f.page
             .getByRole('article', { name: '준결승 B', exact: true })
-            .getByRole('button', { name: /1팀 배치 위치 준결승 B 오른쪽/ });
+            .getByRole('button', { name: /1팀 배치 위치 준결승 B 두 번째 팀/ });
         await target.evaluate((node) => node.scrollIntoView({ block: 'start', behavior: 'instant' }));
         await target.focus();
         const reminder = f.page.locator('[aria-live="polite"]').filter({ hasText: '1팀 선택됨' });
@@ -602,7 +606,48 @@ test(
         await capture(f.page, 'bracket-selection-mobile-primary');
         await target.press('Escape');
         assert.equal(await reminder.count(), 0);
+        assert.equal(await firstTeam.evaluate((node) => node === document.activeElement), true);
         assert.equal(await f.page.getByRole('button', { name: /1팀 배치 위치/ }).count(), 0);
+        await f.page.getByRole('button', { name: '2팀', exact: true }).press('Enter');
+        await f.page.getByRole('button', { name: '2팀 놓을 빈자리로 이동' }).press('Enter');
+        const empty = f.page.getByRole('button', { name: /2팀 배치 위치 준결승 A 첫 번째 팀/ });
+        assert.equal(await empty.evaluate((node) => node === document.activeElement), true);
+        const placePair = async () => {
+            for (const name of ['2팀', '1팀']) {
+                await f.page.getByRole('button', { name, exact: true }).press('Enter');
+                await f.page
+                    .getByRole('button', { name: /여기에 배치/ })
+                    .first()
+                    .press('Enter');
+                await f.page
+                    .getByRole('article', { name: '준결승 A' })
+                    .getByRole('button', { name, exact: true })
+                    .waitFor();
+            }
+        };
+        await empty.press('Escape');
+        await placePair();
+        const side = f.page.getByRole('combobox', { name: '준결승 A 1세트 진영' });
+        await side.selectOption({ index: 2 });
+        const savedSide = await side.inputValue();
+        await f.page.reload({ waitUntil: 'networkidle' });
+        assert.equal(await side.inputValue(), savedSide);
+        await firstTeam.press('Enter');
+        await f.page.getByText('교체 시 목록으로').waitFor();
+        await f.page.getByRole('button', { name: '초기화', exact: true }).press('Enter');
+        await f.page.getByRole('dialog').getByRole('button', { name: '확인', exact: true }).press('Enter');
+        await f.page
+            .getByRole('region', { name: '배치할 팀' })
+            .getByRole('button', { name: '1팀', exact: true })
+            .waitFor();
+        const firstInPool = f.page.getByRole('region', { name: '배치할 팀' }).getByRole('button').first();
+        await f.page.waitForFunction(
+            (el) => el === document.activeElement,
+            await firstInPool.elementHandle()
+        );
+        assert.equal(await f.page.locator('[data-bracket-team][aria-pressed="true"]').count(), 0);
+        await placePair();
+        assert.equal(await side.inputValue(), '');
         assert.equal(await f.page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
         assert.deepEqual(f.errors, []);
     }

@@ -7,6 +7,7 @@ export type NavItem = {
     label: string;
     href: string;
     current: boolean;
+    parent?: boolean;
     static?: boolean;
     disabled?: boolean;
 };
@@ -68,6 +69,7 @@ export function scrimNavItems(guildId: string, scrim: ScrimContext, pathname: st
         label,
         href,
         disabled,
+        parent: matchPage && scrim.teamCount > 2 && current,
         current: !disabled && (current || isCurrent(pathname, href, true))
     }));
 }

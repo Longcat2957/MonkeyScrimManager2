@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { untrack } from 'svelte';
+    import { tick, untrack } from 'svelte';
     import RadioGroup from '#lib/components/common/RadioGroup.svelte';
     import type { BestOf } from '#lib/features/scrims/bracket.ts';
     import { preventComposingSubmit } from '#lib/ui/form.ts';
@@ -28,13 +28,19 @@
         value = String(bestOf);
     });
 
-    async function change(next: string) {
+    async function change(input: HTMLInputElement) {
+        const next = input.value;
         if (disabled || Number(next) === bestOf) return;
+        const keyboard = input.matches(':focus-visible');
         try {
             await onchange(Number(next) as BestOf);
         } finally {
             // 저장 실패 시에도 서버에서 확인된 선택값으로 돌아간다.
             value = String(bestOf);
+            await tick();
+            if (keyboard && (document.activeElement === document.body || document.activeElement === input)) {
+                input.form?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+            }
         }
     }
 </script>
@@ -43,7 +49,7 @@
     <!-- 좁은 단계 머리에 맞춰 선택지를 한 줄로 펼치고, 단계 이름과 겹치지 않게 범례는 숨긴다. -->
     <div
         class="[&_fieldset]:flex-row [&_fieldset]:flex-wrap [&_fieldset]:items-center [&_fieldset]:gap-x-2 [&_fieldset]:gap-y-0 [&_label]:min-h-9 [&_label]:items-center [&_label]:text-xs [&_input]:mt-0 [&_legend]:sr-only pointer-coarse:[&_label]:min-h-11"
-        onchange={(event) => void change((event.target as HTMLInputElement).value)}
+        onchange={(event) => void change(event.target as HTMLInputElement)}
     >
         <RadioGroup legend={`${label} 경기 방식`} name="bestOf" options={formats} bind:value {disabled} />
     </div>

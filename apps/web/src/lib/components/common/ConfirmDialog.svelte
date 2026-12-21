@@ -20,7 +20,9 @@
 
 {#if shown}
     <Dialog title={shown.title} {open} dismissible={false} oncancel={cancel} onclose={cancel}>
-        <p id="confirmation-content" class="text-sm leading-relaxed text-ink-2">{shown.content}</p>
+        <p id="confirmation-content" class="text-sm leading-relaxed whitespace-pre-line text-ink-2">
+            {shown.content}
+        </p>
         {#snippet footer()}
             <div class="flex flex-wrap justify-end gap-2">
                 <Button variant="secondary" onclick={cancel}>취소</Button>

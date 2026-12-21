@@ -51,7 +51,8 @@
                 />{/if}
             <div class="min-w-0">
                 <p class="break-words text-ui font-semibold">
-                    {mvp.displayName} <span class="text-xs text-role-gold">MVP</span>
+                    {mvp.displayName}
+                    <span class="rounded-(--radius-small) bg-surface-2 px-1 text-xs text-role-gold">MVP</span>
                 </p>
                 <p class="text-xs text-ink-2 tabular-nums">
                     {mvp.champion.name} · {mvp.kills ?? '-'}/{mvp.deaths ?? '-'}/{mvp.assists ?? '-'} · KDA {kdaRatio(

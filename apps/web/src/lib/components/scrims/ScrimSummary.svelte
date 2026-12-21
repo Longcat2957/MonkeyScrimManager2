@@ -103,7 +103,7 @@
                     >
                         {@render stepLabel(item, index + 1, reason(item))}
                     </span>
-                {:else if item.current}
+                {:else if item.current && !item.parent}
                     <div class={[base, 'bg-selected text-ink']} aria-current="page">
                         <span
                             aria-hidden="true"
@@ -115,14 +115,22 @@
                 {:else}
                     <a
                         href={item.href}
+                        aria-current={item.parent ? 'step' : undefined}
                         data-sveltekit-preload-code="viewport"
                         data-sveltekit-preload-data={item.href.endsWith('/auction') ? 'tap' : undefined}
                         class={[
                             base,
-                            'metal-edge bg-surface text-ink-2 no-underline focus-visible:-outline-offset-2'
+                            'metal-edge no-underline focus-visible:-outline-offset-2',
+                            item.parent ? 'bg-selected text-ink' : 'bg-surface text-ink-2'
                         ]}
                     >
-                        {@render stepLabel(item, index + 1, '')}
+                        {@render stepLabel(item, index + 1, item.parent ? '목록으로' : '')}
+                        {#if item.parent}
+                            <span
+                                aria-hidden="true"
+                                class="phase-line absolute inset-x-0 bottom-0 h-0.5 bg-nexus"
+                            ></span>
+                        {/if}
                     </a>
                 {/if}
             {/each}

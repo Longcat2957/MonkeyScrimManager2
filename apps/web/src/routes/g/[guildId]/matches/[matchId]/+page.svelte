@@ -61,13 +61,16 @@
         { value: 'b', label: match.teamB }
     ]);
     let selectedSide = $state('');
-    let editingSide = $state(false);
+    const sideKey = $derived(`${match.id}:${operation.nextGameNumber}`);
+    let editingSideKey = $state<string | null>(null);
+    const editingSide = $derived(editingSideKey === sideKey && operation.can.setSide);
     let sideToggle = $state<HTMLButtonElement>();
     let savingSide = $state(false);
     let sideFailure = $state('');
-    $effect(() => {
-        selectedSide = operation.plannedBlueTeamSlot ?? '';
-    });
+    const previewing = $derived(
+        editingSide && selectedSide && selectedSide !== operation.plannedBlueTeamSlot
+    );
+    const shownBlue = $derived(previewing ? selectedSide : operation.plannedBlueTeamSlot);
 
     async function saveSide() {
         if (savingSide || !selectedSide || !operation.can.setSide) return;
@@ -83,7 +86,7 @@
             savingSide = false;
         }
         if (!sideFailure) {
-            editingSide = false;
+            editingSideKey = null;
             await tick();
             sideToggle?.focus();
         }
@@ -254,9 +257,16 @@
                             {operation.nextGameNumber}세트 예정 진영
                         </h3>
                         <p class="min-w-0 break-words text-xs text-ink-2" aria-live="polite">
-                            {#if operation.plannedBlueTeamSlot}
-                                블루 {operation.plannedBlueTeamSlot === 'a' ? match.teamA : match.teamB} · 레드
-                                {operation.plannedBlueTeamSlot === 'a' ? match.teamB : match.teamA}
+                            {#if shownBlue}
+                                {#if previewing}<span class="mr-1 font-semibold text-nexus">변경 예정</span
+                                    >{/if}
+                                <span class="inline-block max-w-full wrap-anywhere"
+                                    >블루 {shownBlue === 'a' ? match.teamA : match.teamB}</span
+                                >
+                                ·
+                                <span class="inline-block max-w-full wrap-anywhere"
+                                    >레드 {shownBlue === 'a' ? match.teamB : match.teamA}</span
+                                >
                             {:else}
                                 미정
                             {/if}
@@ -273,7 +283,7 @@
                             onclick={() => {
                                 selectedSide = operation.plannedBlueTeamSlot ?? '';
                                 sideFailure = '';
-                                editingSide = !editingSide;
+                                editingSideKey = editingSide ? null : sideKey;
                             }}
                         >
                             {editingSide ? '설정 닫기' : '진영 설정'}
@@ -348,7 +358,9 @@
         </section>
     {/if}
     {#if lineupOperation && ['pending', 'in_progress'].includes(match.status)}
-        <MatchLineupBoard operation={lineupOperation} />
+        {#key match.id}
+            <MatchLineupBoard operation={lineupOperation} />
+        {/key}
     {/if}
     {#if !data.game}
         <SectionState state="empty" message="아직 기록된 세트가 없어요" />

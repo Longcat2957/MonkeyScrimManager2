@@ -78,7 +78,7 @@ export function bracketSeats(
         (['a', 'b'] as const).flatMap((side) => {
             const { seat, teamId } = match[side];
             if (!seat) return [];
-            const label = `${match.label} ${side === 'a' ? '왼쪽' : '오른쪽'}`;
+            const label = `${match.label} ${side === 'a' ? '첫 번째 팀' : '두 번째 팀'}`;
             return [{ key: seat, label, teamId }];
         })
     );

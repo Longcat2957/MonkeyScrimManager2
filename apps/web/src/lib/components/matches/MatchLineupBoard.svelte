@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { untrack } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
@@ -11,13 +12,21 @@
     import { confirm } from '#lib/ui/confirm.ts';
 
     let { operation }: { operation: MatchOperationContext } = $props();
-    let assignments = $state<Record<string, LolPosition>>({});
+    let draft = $state<Record<string, LolPosition> | null>(null);
     let selectedId = $state<string | null>(null);
     let busy = $state(false);
     let failure = $state('');
     const confirmed = $derived(operation.lineup?.status === 'confirmed');
     const editable = $derived(operation.can.editLineup && !confirmed && !busy);
     const players = $derived(operation.teams.flatMap((team) => team.players));
+    const saved = $derived(
+        Object.fromEntries(
+            (operation.lineup?.players ?? players).flatMap(({ participantId, position }) =>
+                position ? [[participantId, position] as const] : []
+            )
+        )
+    );
+    const assignments = $derived(draft ?? saved);
     const selected = $derived(players.find((player) => player.participantId === selectedId));
     const placed = $derived(Object.keys(assignments).length);
     const complete = $derived(
@@ -29,14 +38,24 @@
             )
     );
 
+    // 진영만 저장해도 경기 revision은 바뀐다. 초안의 기준이 되는 명단과 배정만 비교한다.
+    const lineupKey = $derived(
+        JSON.stringify([
+            operation.can.editLineup,
+            operation.lineup?.id,
+            operation.lineup?.status,
+            operation.teams.map((team) => [
+                team.id,
+                team.players.map(({ participantId }) => [participantId, saved[participantId]])
+            ])
+        ])
+    );
     $effect(() => {
-        operation.revision;
-        const initial =
-            operation.lineup?.players ??
-            players.flatMap((player) =>
-                player.position ? [{ participantId: player.participantId, position: player.position }] : []
-            );
-        assignments = Object.fromEntries(initial.map((player) => [player.participantId, player.position]));
+        lineupKey;
+        if (untrack(() => draft && !busy)) {
+            failure = '명단이나 편집 권한이 바뀌어 최신 라인업을 표시해요.';
+        }
+        draft = null;
         selectedId = null;
     });
 
@@ -74,7 +93,7 @@
             }
             next[participantId] = position as LolPosition;
         }
-        assignments = next;
+        draft = next;
         selectedId = null;
         failure = '';
     }
@@ -121,8 +140,8 @@
 )}
     {#if player}<PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="xs" />{/if}
     <span class="flex min-w-0 flex-1 flex-col">
-        <span class="truncate font-medium">{player?.displayName ?? empty}</span>
-        {#if player?.riotId}<span class="truncate text-xs text-muted">{player.riotId}</span>{/if}
+        <span class="font-medium wrap-anywhere">{player?.displayName ?? empty}</span>
+        {#if player?.riotId}<span class="text-xs wrap-anywhere text-muted">{player.riotId}</span>{/if}
     </span>
 {/snippet}
 
@@ -155,18 +174,20 @@
     {/if}
     {#if failure}<p role="alert" class="border-t border-line p-4 text-sm text-error">{failure}</p>{/if}
     {#if selected}
-        <p role="status" class="border-t border-line bg-selected px-4 py-2 text-ui font-medium">
-            {selected.displayName} 선택됨 · Esc로 취소
+        <p role="status" class="border-t border-line bg-selected px-4 py-2 text-ui font-medium wrap-anywhere">
+            {selected.displayName} 선택됨 ·
+            <span class="pointer-coarse:hidden">Esc로 취소</span>
+            <span class="hidden pointer-coarse:inline">같은 선수를 한 번 더 눌러 취소</span>
         </p>
     {/if}
-    <div class="grid gap-px bg-line @min-[34rem]:grid-cols-2">
+    <div class="grid gap-px bg-line @min-[46rem]:grid-cols-2">
         {#each operation.teams as team (team.id)}
             <section aria-labelledby={`lineup-team-${team.id}`} class="min-w-0 bg-surface">
                 <h3
                     id={`lineup-team-${team.id}`}
                     class="flex min-h-9 items-center border-b border-line bg-surface-2 px-4 py-2 text-ui font-bold"
                 >
-                    <span class="min-w-0 truncate">{team.name}</span>
+                    <span class="min-w-0 wrap-anywhere">{team.name}</span>
                 </h3>
                 <ol class="divide-y divide-line">
                     {#each POSITIONS as position (position.key)}
@@ -272,7 +293,7 @@
                                 onclick={() => choose(player.participantId)}
                             >
                                 <PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="xs" />
-                                <span class="min-w-0 truncate">{player.displayName}</span>
+                                <span class="min-w-0 wrap-anywhere">{player.displayName}</span>
                             </button>
                         {:else}<span class="text-xs text-muted">여기에 놓아 배치 해제</span>{/each}
                     </div>

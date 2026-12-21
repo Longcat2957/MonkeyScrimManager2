@@ -196,7 +196,10 @@
 
 <!-- 넓으면 A팀·포지션·B팀 세 열로 같은 포지션을 한 행에 맞추고, 좁으면 포지션마다 두 팀을 위아래로 쌓는다. -->
 <div class="@container/sheet min-w-0">
-    <table class="lane-table w-full min-w-0 bg-surface">
+    <table
+        class="lane-table w-full min-w-0 bg-surface"
+        class:unpositioned={!lanes.some((lane) => lane.position)}
+    >
         <caption class="sr-only"
             >{teams.map((team) => `${sideName(team)} ${team.teamName}`).join(' 대 ')} 선수 비교</caption
         >
@@ -264,17 +267,17 @@
         align-items: center;
         border-radius: var(--radius-small);
         padding: 0 0.4375rem;
-        font-size: 0.6875rem;
+        font-size: var(--text-xs);
         font-weight: 700;
         line-height: 1.25rem;
     }
     .side-chip-blue {
-        background: color-mix(in oklab, var(--color-team-blue) 16%, transparent);
-        color: var(--color-team-blue);
+        background: color-mix(in oklab, var(--color-team-blue) 10%, transparent);
+        color: color-mix(in oklab, var(--color-team-blue) 80%, var(--color-ink));
     }
     .side-chip-red {
-        background: color-mix(in oklab, var(--color-team-red) 16%, transparent);
-        color: var(--color-team-red);
+        background: color-mix(in oklab, var(--color-team-red) 10%, transparent);
+        color: color-mix(in oklab, var(--color-team-red) 80%, var(--color-ink));
     }
     .lane-table,
     .lane-table > thead,
@@ -299,6 +302,12 @@
         .lane-row {
             display: grid;
             grid-template-columns: minmax(0, 1fr) 4.5rem minmax(0, 1fr);
+        }
+        .unpositioned .lane-row {
+            grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+        }
+        .unpositioned .lane-label {
+            border-inline-end: 0;
         }
         /* 칸 순서는 포지션 → A팀 → B팀이며, 넓은 화면에서만 포지션을 가운데 열로 옮긴다. */
         .lane-row > .cell:nth-child(2) {

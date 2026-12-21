@@ -6,8 +6,10 @@
 
     const STATE: Record<StatusState, string> = {
         theme: 'border-nexus bg-selected text-nexus',
-        success: 'border-transparent bg-success/15 text-success',
-        warning: 'border-transparent bg-warning/15 text-warning',
+        success:
+            'border-transparent bg-[color-mix(in_srgb,var(--color-success)_10%,var(--color-surface))] text-success',
+        warning:
+            'border-transparent bg-[color-mix(in_srgb,var(--color-warning)_10%,var(--color-surface))] text-warning',
         error: 'border-transparent bg-error/15 text-error',
         info: 'border-transparent bg-info/15 text-info',
         neutral: 'border-line bg-surface-2 text-muted'
