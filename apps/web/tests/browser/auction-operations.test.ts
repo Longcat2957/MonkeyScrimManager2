@@ -924,54 +924,63 @@ test('카피바라 호명은 온천에서 선수 카드를 공개하고 첫 입�
     assert.deepEqual(f.errors, []);
 });
 
-test('다왕 연출은 호명된 선수를 다이아의 왕으로 공개하고 종료 후 9초부터 입찰 시간을 센다', async (t) => {
-    const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
-    const a = await prepareHttpAuctionFixture(f);
-    const roleId = '910000000000000003';
-    await f.db
-        .insert(schema.guildDiscordRoles)
-        .values({ guildId: HTTP_IDS.guild, roleId, name: '다왕', position: 1 });
-    await linkAuctionNames(f.db, a.people, [roleId]);
-    assertAction(await a.setup(), 200);
-    assertAction(await a.action('start'), 200);
-    const { page } = f;
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
-    const next = page.getByRole('button', { name: '다음 후보' });
-    const card = page.locator('[data-tier="diamond-king"]');
-    const stage = card.locator('[popover]:popover-open');
-    await next.click();
-    await stage.waitFor();
-    assert.deepEqual(await stage.boundingBox(), { x: 0, y: 0, ...page.viewportSize() });
-    assert.equal(await stage.evaluate((node) => node.getAnimations()[0]!.effect!.getTiming().duration), 5000);
-    await stage.locator('strong').waitFor();
-    assert.equal(
-        await stage.locator('strong').innerText(),
-        await card.locator('[data-player-name]').innerText()
-    );
-    assert.equal(await stage.getByText('다이아의 왕', { exact: true }).count(), 1);
-    assert.match(await stage.innerText(), /이 위로는 갈 수 없다\./);
-    await card.getByText('9초', { exact: true }).waitFor();
-    await stage.waitFor({ state: 'detached' });
-    assert.doesNotMatch(await card.innerText(), /다이아의 왕|이 위로는 갈 수 없다/);
-    await card.getByText('8초', { exact: true }).waitFor();
-    await page.getByRole('button', { name: '유찰', exact: true }).click();
-    await card.waitFor({ state: 'detached' });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await next.click();
-    await stage.waitFor();
-    await assertNoOverflow(page, '다왕 호명');
-    await page.keyboard.press('Escape');
-    await stage.waitFor({ state: 'detached', timeout: 1000 });
-    await card.getByText('9초', { exact: true }).waitFor();
-    await page.getByRole('button', { name: '유찰', exact: true }).click();
-    await card.waitFor({ state: 'detached' });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await next.click();
-    await card.waitFor();
-    assert.equal(await card.locator('[popover]').count(), 0);
-    assert.deepEqual(f.errors, []);
-});
+for (const { role, motion, title, vow } of [
+    { role: '원숭이의왕', motion: 'monkey-king', title: '원숭이의 왕', vow: '하늘도 나를 막을 수 없다.' },
+    { role: '다왕', motion: 'diamond-king', title: '다이아의 왕', vow: '이 위로는 갈 수 없다.' }
+]) {
+    test(`${role} 연출은 호명된 선수를 공개하고 종료 후 9초부터 입찰 시간을 센다`, async (t) => {
+        const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
+        const a = await prepareHttpAuctionFixture(f);
+        const roleId = '910000000000000003';
+        await f.db
+            .insert(schema.guildDiscordRoles)
+            .values({ guildId: HTTP_IDS.guild, roleId, name: role, position: 1 });
+        await linkAuctionNames(f.db, a.people, [roleId]);
+        assertAction(await a.setup(), 200);
+        assertAction(await a.action('start'), 200);
+        const { page } = f;
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+        const next = page.getByRole('button', { name: '다음 후보' });
+        const card = page.locator(`[data-tier="${motion}"]`);
+        const stage = card.locator('[popover]:popover-open');
+        await next.click();
+        await stage.waitFor();
+        assert.deepEqual(await stage.boundingBox(), { x: 0, y: 0, ...page.viewportSize() });
+        assert.equal(
+            await stage.evaluate((node) => node.getAnimations()[0]!.effect!.getTiming().duration),
+            5000
+        );
+        await stage.locator('strong').waitFor();
+        assert.equal(
+            await stage.locator('strong').innerText(),
+            await card.locator('[data-player-name]').innerText()
+        );
+        assert.equal(await stage.getByText(title, { exact: true }).count(), 1);
+        assert.equal(await stage.getByText(vow, { exact: true }).count(), 1);
+        await card.getByText('9초', { exact: true }).waitFor();
+        await stage.waitFor({ state: 'detached' });
+        assert.equal(await card.getByText(title, { exact: true }).count(), 0);
+        assert.equal(await card.getByText(vow, { exact: true }).count(), 0);
+        await card.getByText('8초', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '유찰', exact: true }).click();
+        await card.waitFor({ state: 'detached' });
+        await page.setViewportSize({ width: 390, height: 844 });
+        await next.click();
+        await stage.waitFor();
+        await assertNoOverflow(page, `${role} 호명`);
+        await page.keyboard.press('Escape');
+        await stage.waitFor({ state: 'detached', timeout: 1000 });
+        await card.getByText('9초', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '유찰', exact: true }).click();
+        await card.waitFor({ state: 'detached' });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await next.click();
+        await card.waitFor();
+        assert.equal(await card.locator('[popover]').count(), 0);
+        assert.deepEqual(f.errors, []);
+    });
+}
 
 test('관전 중 전설부터 전체 화면을 쓰고 가격 등급명은 숨기며 동작 줄이기에서는 연출을 생략한다', async (t) => {
     const f = await createBrowserFixture(t, { width: 1440 });

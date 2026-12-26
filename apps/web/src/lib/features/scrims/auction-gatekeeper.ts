@@ -1,4 +1,4 @@
-import { sceneLayer } from './auction-effects.ts';
+import { sceneLayer, sceneLight as light } from './auction-effects.ts';
 
 const hit = 1.65;
 const shut = 2.22;
@@ -7,18 +7,6 @@ const floor = 847;
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const ease = (v: number) => clamp(v) ** 2 * (3 - 2 * clamp(v));
 type Context = CanvasRenderingContext2D;
-
-function light(ctx: Context, x: number, y: number, width: number, height: number, color: string) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(width, height);
-    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    gradient.addColorStop(0, color);
-    gradient.addColorStop(1, color.slice(0, 7) + '00');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
-}
 
 // 검이 박힌 지점에서 돌바닥의 원근을 따라 균열이 퍼진다.
 function fractures() {

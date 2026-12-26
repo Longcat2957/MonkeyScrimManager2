@@ -5,6 +5,13 @@
     import { auctionPosition, formatMmr, type AuctionPlayer } from '#lib/features/scrims/formation.ts';
     import { hotSpring, BURST_MS } from '#lib/features/scrims/auction-spring.ts';
     import { gatekeeper, REVEAL_MS } from '#lib/features/scrims/auction-gatekeeper.ts';
+    import { stoneMonkey, MONKEY_REVEAL_MS } from '#lib/features/scrims/auction-monkey.ts';
+    import valley from '../../assets/auction/monkey-king/valley.webp';
+    import monolith from '../../assets/auction/monkey-king/monolith.webp';
+    import awakening from '../../assets/auction/monkey-king/awakening.webp';
+    import vault from '../../assets/auction/monkey-king/vault.webp';
+    import sage from '../../assets/auction/monkey-king/sage.webp';
+    import circlet from '../../assets/auction/monkey-king/circlet.webp';
     import threshold from '../../assets/auction/diamond-king/threshold.webp';
     import portcullis from '../../assets/auction/diamond-king/portcullis.webp';
     import arsenal from '../../assets/auction/diamond-king/arsenal.webp';
@@ -18,16 +25,36 @@
     import maple from '../../assets/auction/capybara/maple.webp';
     import lacquer from '../../assets/auction/capybara/card.webp';
 
+    const scenes = {
+        'monkey-king': {
+            art: [valley, monolith, vault, sage, awakening],
+            draw: stoneMonkey,
+            reveal: MONKEY_REVEAL_MS,
+            title: '원숭이의 왕',
+            vow: '하늘도 나를 막을 수 없다.',
+            frame: circlet
+        },
+        'diamond-king': {
+            art: [threshold, portcullis, arsenal, diamond, master],
+            draw: gatekeeper,
+            reveal: REVEAL_MS,
+            title: '다이아의 왕',
+            vow: '이 위로는 갈 수 없다.',
+            frame: diamondWings
+        },
+        capybara: { art: [bath, bather, citrus, spray, maple], draw: hotSpring, reveal: BURST_MS }
+    };
     let {
         player,
         motion,
         onfinish
     }: {
         player: AuctionPlayer;
-        motion: 'capybara' | 'diamond-king';
+        motion: keyof typeof scenes;
         onfinish: () => void;
     } = $props();
-    const king = $derived(motion === 'diamond-king');
+    const scene = $derived(scenes[motion]);
+    const king = $derived('title' in scene ? scene : null);
     const position = $derived(auctionPosition(player));
     let screen: HTMLDivElement;
     let backdrop: HTMLCanvasElement;
@@ -64,7 +91,7 @@
                 if (closed) return;
                 clearTimeout(timeout);
                 screen.showPopover();
-                const draw = (king ? gatekeeper : hotSpring)(backdrop, foreground, images);
+                const draw = scene.draw(backdrop, foreground, images);
                 if (!draw) {
                     onfinish();
                     return;
@@ -73,7 +100,7 @@
                 const x = target.left + target.width / 2 - box.left - box.width / 2;
                 const y = target.top + target.height / 2 - box.top - box.height / 2;
                 const nameWidth = box.width * 0.85;
-                // 긴 이름은 깃발 안에서 두 줄로 나누고 한 글자 폭의 여유를 둔다.
+                // 긴 이름은 칭호 아래 두 줄로 나누고 한 글자 폭의 여유를 둔다.
                 const naturalWidth = name.offsetWidth;
                 if (king && naturalWidth > nameWidth * 2) {
                     name.style.width = `max(10em, ${naturalWidth / 2}px + 1em)`;
@@ -88,32 +115,32 @@
                 ]);
                 play(face, [{ opacity: 0 }, { opacity: 1 }], 240, duration - 240);
                 play(backdrop, [{ opacity: 1 }, { opacity: 0 }], 510, land);
-                // 성문이 닫히면 다이아의 왕이 드러난다. 온천 카드는 수면을 뚫고 회전한다.
+                // 두 왕의 칭호는 각 장면의 충격이 가라앉을 때, 온천 카드는 물보라와 함께 등장한다.
                 const entrance: Keyframe[] = king
                     ? [
                           {
-                              offset: REVEAL_MS / duration,
+                              offset: scene.reveal / duration,
                               opacity: 0,
                               transform: 'translateY(5%)',
                               easing: 'ease-out'
                           },
-                          { offset: (REVEAL_MS + 560) / duration, opacity: 1, transform: 'none' }
+                          { offset: (scene.reveal + 560) / duration, opacity: 1, transform: 'none' }
                       ]
                     : [
                           {
-                              offset: BURST_MS / duration,
+                              offset: scene.reveal / duration,
                               opacity: 0,
                               transform: 'translateY(55%) rotateY(-82deg) rotateX(24deg) scale(0.3)',
                               easing: 'ease-in'
                           },
                           {
-                              offset: (BURST_MS + 160) / duration,
+                              offset: (scene.reveal + 160) / duration,
                               opacity: 1,
                               transform: 'translateY(12%) rotateY(-58deg) rotateX(9deg) scale(0.7)',
                               easing: 'cubic-bezier(0.16, 1, 0.3, 1)'
                           },
                           {
-                              offset: (BURST_MS + 560) / duration,
+                              offset: (scene.reveal + 560) / duration,
                               transform: 'translateY(-3%) rotateY(6deg) rotateX(-4deg) scale(1.035)',
                               easing: 'ease-out'
                           },
@@ -134,7 +161,7 @@
                         sheen,
                         [{ transform: 'translateX(-100%)' }, { transform: 'translateX(100%)' }],
                         810,
-                        BURST_MS + 340
+                        scene.reveal + 340
                     );
                 const render = () => {
                     draw(Number(clock.currentTime) / 1000);
@@ -156,20 +183,26 @@
 </script>
 
 <div popover="manual" bind:this={screen} aria-hidden="true">
-    {#each king ? [threshold, portcullis, arsenal, diamond, master] : [bath, bather, citrus, spray, maple] as src (src)}
+    {#each scene.art as src (src)}
         <img {src} alt="" hidden data-art />
     {/each}
     <canvas bind:this={backdrop}></canvas>
-    <div class:sentry={king} class:lacquer={!king} bind:this={card}>
+    <div
+        class:royal={!!king}
+        class:sentry={motion === 'diamond-king'}
+        class:monkey={motion === 'monkey-king'}
+        class:lacquer={!king}
+        bind:this={card}
+    >
         {#if !king}<img src={lacquer} alt="" class="frame" data-art />{/if}
         <div class="portrait">
             <PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="lg" />
         </div>
         <strong bind:this={name}>{player.displayName}</strong>
         {#if king}
-            <img src={diamondWings} alt="" class="wings" data-art />
-            <span class="title">다이아의 왕</span>
-            <span class="vow">이 위로는 갈 수 없다.</span>
+            <img src={king.frame} alt="" class="crest" data-art />
+            <span class="title">{king.title}</span>
+            <span class="vow">{king.vow}</span>
         {:else}
             <div class="lane">
                 {#if position.lane}<PositionIcon position={position.lane} size="sm" />{/if}
@@ -205,7 +238,7 @@
         height: 100%;
     }
     .lacquer,
-    .sentry {
+    .royal {
         position: absolute;
         left: 50%;
         translate: -50% -50%;
@@ -271,7 +304,7 @@
         mix-blend-mode: screen;
     }
     /* 대검 옆에 이름을 놓되 폭이 좁으면 검날 위에 겹쳐 놓는다. */
-    .sentry {
+    .royal {
         left: calc(50% + min(15vw, 23dvh));
         top: 48%;
         width: min(50dvh, 85vw);
@@ -290,7 +323,7 @@
         background: url('../../assets/auction/diamond-king/banner.svg') center / contain no-repeat;
     }
     /* 다이아 날개 중앙의 원형 투명 영역에 초상을 맞춘다. */
-    .wings {
+    .crest {
         position: absolute;
         left: 6%;
         top: -60cqw;
@@ -301,10 +334,10 @@
         top: -7.5cqw;
         width: 31%;
     }
-    .sentry .portrait > :global(:first-child) {
+    .royal .portrait > :global(:first-child) {
         font-size: 16cqw;
     }
-    .sentry strong {
+    .royal strong {
         top: 79%;
         width: max-content;
         white-space: normal;
@@ -348,10 +381,37 @@
         font-size: 5.2cqw;
         letter-spacing: 0.07em;
     }
+    .monkey {
+        left: 75%;
+        top: 45%;
+        width: min(54dvh, 43vw);
+        color: #efdbbe;
+        text-shadow: 0 2px 8px #130a05;
+    }
+    .monkey .crest {
+        left: 20%;
+        top: -12.5cqw;
+        width: 60%;
+    }
+    .monkey .portrait {
+        left: 27.5%;
+        top: -5.5cqw;
+        width: 44%;
+    }
+    .monkey strong {
+        color: #fffaea;
+    }
+    .monkey .title {
+        color: #ffca78;
+    }
     @media (aspect-ratio < 1) {
-        .sentry {
+        .royal {
             left: 50%;
             top: 58%;
+        }
+        .monkey {
+            top: 72%;
+            width: min(40dvh, 88vw);
         }
     }
 </style>

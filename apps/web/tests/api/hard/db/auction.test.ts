@@ -45,7 +45,7 @@ async function fixture(t: TestContext) {
     return { ...f, setup, view, start, draw };
 }
 
-test('호명된 선수의 역할 연출 하나만 다왕, 카피바라, S급 순으로 공개한다', async (t) => {
+test('호명된 선수의 역할 연출 하나만 원숭이의왕, 다왕, 카피바라, S급 순으로 공개한다', async (t) => {
     const f = await fixture(t);
     await f.start();
     assert.equal((await f.view()).openRoleMotion, null);
@@ -54,12 +54,16 @@ test('호명된 선수의 역할 연출 하나만 다왕, 카피바라, S급 순
     const roleId = '910000000000000008';
     const capybaraId = '910000000000000009';
     const kingId = '910000000000000010';
+    const monkeyId = '910000000000000011';
+    const spacedId = '910000000000000012';
     const member = (userId: string) =>
         and(eq(schema.guildMembers.guildId, f.guildId), eq(schema.guildMembers.userId, userId));
     await f.db.insert(schema.guildDiscordRoles).values([
         { guildId: f.guildId, roleId, name: 'S급', position: 1 },
         { guildId: f.guildId, roleId: capybaraId, name: '카피바라', position: 2 },
-        { guildId: f.guildId, roleId: kingId, name: '다왕', position: 3 }
+        { guildId: f.guildId, roleId: kingId, name: '다왕', position: 3 },
+        { guildId: f.guildId, roleId: monkeyId, name: '원숭이의왕', position: 4 },
+        { guildId: f.guildId, roleId: spacedId, name: '원숭이의 왕', position: 5 }
     ]);
     const synced = { roleIds: [roleId], syncedAt: new Date() };
     await f.db.update(schema.guildMembers).set(synced).where(member(f.manager.userId));
@@ -72,6 +76,10 @@ test('호명된 선수의 역할 연출 하나만 다왕, 카피바라, S급 순
         { roleIds: [kingId], motion: 'diamond-king' },
         { roleIds: [roleId, capybaraId, kingId], motion: 'diamond-king' },
         { roleIds: [kingId, capybaraId], motion: 'diamond-king' },
+        { roleIds: [spacedId], motion: null },
+        { roleIds: [monkeyId], motion: 'monkey-king' },
+        { roleIds: [roleId, capybaraId, kingId, monkeyId], motion: 'monkey-king' },
+        { roleIds: [monkeyId, kingId], motion: 'monkey-king' },
         { roleIds: [], motion: null }
     ]) {
         await f.db

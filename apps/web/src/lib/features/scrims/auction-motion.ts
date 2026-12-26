@@ -34,6 +34,7 @@ const auctionTiers = [
 
 export type AuctionTier = (typeof auctionTiers)[number];
 const roleMotions = {
+    'monkey-king': { source: 'role', id: 'monkey-king' },
     'diamond-king': { source: 'role', id: 'diamond-king' },
     's-class': { source: 'role', id: 's-class' },
     capybara: { source: 'role', id: 'capybara' }

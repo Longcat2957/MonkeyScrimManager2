@@ -177,7 +177,7 @@
                 class:swap={toggled}
             >
                 {#if staging}
-                    {#if tier.id === 'capybara' || tier.id === 'diamond-king'}
+                    {#if tier.source === 'role' && tier.id !== 's-class'}
                         {#key tier.id}
                             <AuctionSpotlight {player} motion={tier.id} onfinish={finishEntrance} />
                         {/key}

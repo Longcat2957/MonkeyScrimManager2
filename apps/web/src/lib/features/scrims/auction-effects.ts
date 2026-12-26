@@ -12,6 +12,25 @@ export function sceneLayer(canvas: HTMLCanvasElement, width: number, height: num
     return ctx;
 }
 
+export function sceneLight(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    color: string
+) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(width, height);
+    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, color.slice(0, 7) + '00');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+}
+
 // 불꽃 한 발의 파편은 처음에만 정한다. 공기 저항으로 감속하고 중력으로 휘는 궤적을 시간으로 계산한다.
 function firework(color: string, count: number) {
     // 같은 광원을 중심의 잔광과 파편 끝에 크기만 바꾸어 찍는다.

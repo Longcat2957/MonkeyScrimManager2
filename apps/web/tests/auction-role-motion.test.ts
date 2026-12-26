@@ -4,6 +4,7 @@ import { auctionTier, resolveAuctionMotion } from '../src/lib/features/scrims/au
 import { selectAuctionRoleMotion } from '../src/lib/server/scrims/auction-role-motion.ts';
 
 const rules = [
+    { motion: 'monkey-king', roleIds: ['910000000000000006'] },
     { motion: 'diamond-king', roleIds: ['910000000000000005'] },
     { motion: 's-class', roleIds: ['910000000000000001', '910000000000000002'] },
     { motion: 'capybara', roleIds: ['910000000000000003'] }
