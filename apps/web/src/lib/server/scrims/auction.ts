@@ -262,6 +262,7 @@ export async function getAuction(
                 openLot,
                 openLotId: state.open?.id ?? null,
                 openRoleMotion: await readAuctionRoleMotion(tx, guildId, openParticipant, [
+                    { motion: 'diamond-king', roleName: '다왕' },
                     { motion: 'capybara', roleName: '카피바라' },
                     { motion: 's-class', roleName: 'S급' }
                 ]),

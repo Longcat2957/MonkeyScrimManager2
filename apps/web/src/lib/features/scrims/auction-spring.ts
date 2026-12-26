@@ -1,3 +1,5 @@
+import { sceneLayer } from './auction-effects.ts';
+
 // 귤이 머리 위에서 두 번 튀고, 잠시 정적 뒤에 카피바라가 잠수한다.
 const landing = 1.36;
 export const BURST_MS = 2540;
@@ -5,15 +7,6 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const smooth = (v: number) => clamp(v) ** 2 * (3 - 2 * clamp(v));
 const arc = (v: number) => 4 * clamp(v) * (1 - clamp(v));
 const tau = Math.PI * 2;
-
-function layer(canvas: HTMLCanvasElement, width: number, height: number) {
-    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2_000_000 / (width * height)));
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    const ctx = canvas.getContext('2d');
-    ctx?.scale(scale, scale);
-    return ctx;
-}
 
 // 햇빛의 반사점과 물방울을 각각 한 번만 그려서 재사용한다.
 function light(drop: boolean) {
@@ -63,8 +56,8 @@ function fountain(count: number) {
 export function hotSpring(water: HTMLCanvasElement, drops: HTMLCanvasElement, art: HTMLImageElement[]) {
     const { width: w, height: h } = water.getBoundingClientRect();
     if (!w || !h) return;
-    const back = layer(water, w, h);
-    const front = layer(drops, w, h);
+    const back = sceneLayer(water, w, h);
+    const front = sceneLayer(drops, w, h);
     if (!back || !front) return;
     const bath = art[0]!;
     const bather = art[1]!;

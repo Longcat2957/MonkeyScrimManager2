@@ -4,7 +4,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import { resolveAuctionMotion } from '#lib/features/scrims/auction-motion.ts';
-    import AuctionCapybara from './AuctionCapybara.svelte';
+    import AuctionSpotlight from './AuctionSpotlight.svelte';
     import AuctionReveal from './AuctionReveal.svelte';
     import { isAuctionSourceStale } from '#lib/features/scrims/auction-live.ts';
     import {
@@ -177,8 +177,10 @@
                 class:swap={toggled}
             >
                 {#if staging}
-                    {#if tier.id === 'capybara'}
-                        <AuctionCapybara {player} onfinish={finishEntrance} />
+                    {#if tier.id === 'capybara' || tier.id === 'diamond-king'}
+                        {#key tier.id}
+                            <AuctionSpotlight {player} motion={tier.id} onfinish={finishEntrance} />
+                        {/key}
                     {:else}
                         <AuctionReveal {tier} {position} onfinish={finishEntrance} />
                     {/if}

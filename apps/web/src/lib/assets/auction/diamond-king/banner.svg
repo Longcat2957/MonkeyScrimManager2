@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 620" fill="none">
+    <defs>
+        <linearGradient id="cloth" x2="0" y2="1">
+            <stop stop-color="#0b1d36" stop-opacity="0"/>
+            <stop offset=".25" stop-color="#102949" stop-opacity=".74"/>
+            <stop offset=".6" stop-color="#0b1729" stop-opacity=".93"/>
+            <stop offset="1" stop-color="#060d1b"/>
+        </linearGradient>
+        <linearGradient id="trim" x2="0" y2="1">
+            <stop stop-color="#668abb" stop-opacity="0"/>
+            <stop offset=".3" stop-color="#8ecbff"/>
+            <stop offset=".7" stop-color="#344b6b"/>
+            <stop offset="1" stop-color="#a6cbeb"/>
+        </linearGradient>
+        <radialGradient id="light">
+            <stop stop-color="#4879de" stop-opacity=".48"/>
+            <stop offset="1" stop-color="#295193" stop-opacity="0"/>
+        </radialGradient>
+    </defs>
+    <path fill="url(#cloth)" d="M0 0v537l180 82 180-82V0Z"/>
+    <circle cx="180" cy="214" r="180" fill="url(#light)"/>
+    <path stroke="url(#trim)" d="M8 0v532l172 78 172-78V0"/>
+    <path stroke="url(#trim)" stroke-opacity=".4" d="M1 0v537l179 81 179-81V0"/>
+    <path stroke="#6494ca" stroke-opacity=".52" d="m92 554 72 32 16-16 16 16 72-32"/>
+    <path fill="#a7d6ff" d="m180 577 9 10-9 12-9-12Z"/>
+    <path fill="#4671a9" d="m180 587 9 0-9 12-9-12Z"/>
+</svg>

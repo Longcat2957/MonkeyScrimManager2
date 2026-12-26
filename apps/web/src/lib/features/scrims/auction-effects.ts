@@ -2,6 +2,16 @@ import type { AuctionTier } from './auction-motion.ts';
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
+// 전체 화면 연출은 고밀도 화면에서도 한 레이어당 약 200만 화소까지만 그린다.
+export function sceneLayer(canvas: HTMLCanvasElement, width: number, height: number) {
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2_000_000 / (width * height)));
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx?.scale(scale, scale);
+    return ctx;
+}
+
 // 불꽃 한 발의 파편은 처음에만 정한다. 공기 저항으로 감속하고 중력으로 휘는 궤적을 시간으로 계산한다.
 function firework(color: string, count: number) {
     // 같은 광원을 중심의 잔광과 파편 끝에 크기만 바꾸어 찍는다.
