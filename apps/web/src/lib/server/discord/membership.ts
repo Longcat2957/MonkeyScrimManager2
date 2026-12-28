@@ -35,6 +35,27 @@ export function isGuildOperator(
     );
 }
 
+/** 관리 화면에서 실행자와 서버만 병렬 조회한다. 다른 서버·봇·대상 멤버의 조회는 독립적이다. */
+export function adminPageDiscord(discord: DiscordClient, userId: string, guildId: string): DiscordClient {
+    // 두 요청이 어느 순서로 실패해도 기존 멤버 판정과 오류 우선순위를 유지한다.
+    const pending = Promise.allSettled([discord.getMember(guildId, userId), discord.getGuild(guildId)]);
+    return {
+        ...discord,
+        async getMember(id, targetId) {
+            if (id !== guildId || targetId !== userId) return discord.getMember(id, targetId);
+            const [member] = await pending;
+            if (member.status === 'rejected') throw member.reason;
+            return member.value;
+        },
+        async getGuild(id) {
+            if (id !== guildId) return discord.getGuild(id);
+            const [, guild] = await pending;
+            if (guild.status === 'rejected') throw guild.reason;
+            return guild.value;
+        }
+    };
+}
+
 export async function fetchGuildMembership(discord: DiscordClient, userId: string, guildId: string) {
     const member = await discord.getMember(guildId, userId);
     if (!member || member.isBot) return { member: null, guild: null };

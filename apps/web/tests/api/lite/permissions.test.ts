@@ -6,7 +6,12 @@ import {
     type DiscordGuildChannel,
     type DiscordMember
 } from '../../../src/lib/server/discord/client.ts';
-import { canManageDiscordGuild, isGuildOperator } from '../../../src/lib/server/discord/membership.ts';
+import {
+    adminPageDiscord,
+    canManageDiscordGuild,
+    fetchGuildMembership,
+    isGuildOperator
+} from '../../../src/lib/server/discord/membership.ts';
 import { canPostToDiscordChannel } from '../../../src/lib/server/guild/settings.ts';
 
 const guildId = '710000000000000001';
@@ -37,6 +42,46 @@ const channel: DiscordGuildChannel = {
     parentId: null,
     overwrites: []
 };
+
+test('관리 화면은 멤버 응답을 기다리지 않고 서버 조회를 시작한다', async () => {
+    const pending = Promise.withResolvers<DiscordMember>();
+    let started = false;
+    const discord = adminPageDiscord(
+        {
+            listGuilds: async () => [],
+            getMember: () => pending.promise,
+            getGuild: async () => {
+                started = true;
+                return guild;
+            }
+        },
+        userId,
+        guildId
+    );
+    const result = fetchGuildMembership(discord, userId, guildId);
+    assert.equal(started, true);
+    pending.resolve(member);
+    assert.deepEqual(await result, { member, guild });
+});
+
+test('관리 화면의 서버 조회 실패는 탈퇴 판정을 덮지 않고 실제 멤버의 권한 검증은 차단한다', async () => {
+    const lookup = (target: DiscordMember | null) => {
+        const discord = adminPageDiscord(
+            {
+                listGuilds: async () => [],
+                getMember: async () => target,
+                getGuild: async () => {
+                    throw new Error('서버 응답 실패');
+                }
+            },
+            userId,
+            guildId
+        );
+        return fetchGuildMembership(discord, userId, guildId);
+    };
+    assert.deepEqual(await lookup(null), { member: null, guild: null });
+    await assert.rejects(lookup(member), /서버 응답 실패/);
+});
 
 for (const [name, value, valid] of [
     ['일반 ID', userId, true],

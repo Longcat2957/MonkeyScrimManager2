@@ -29,13 +29,10 @@ export const load: LayoutServerLoad = async ({ locals, params, route, url, setHe
     };
     const actor = locals.actor;
     if (!actor || !needsGuilds) return base;
-    // 현재 서버의 소속을 이미 확인했다면 본문은 다른 서버의 Discord 응답을 기다릴 필요가 없다.
-    // 직접 방문과 /servers 리다이렉트에는 기존처럼 완성된 목록을 전달한다.
+    // 관리 화면은 탭과 레이아웃에서 현재 서버를 실시간으로 확인하므로 목록과 병렬로 불러온다.
     const stream =
-        isDataRequest &&
         params.guildId &&
-        locals.verifiedGuildId === params.guildId &&
-        !route.id?.endsWith('/admin') &&
+        (route.id === '/g/[guildId]/admin' || (isDataRequest && locals.verifiedGuildId === params.guildId)) &&
         !hasFreshGuildList(actor);
     const menu = listAccessibleGuilds(actor)
         .then((guilds) => ({ guilds, guildListError: null }))

@@ -7,7 +7,7 @@ import { SESSION_COOKIE, authCookieOptions } from '#lib/server/auth/cookies.ts';
 import { validateSession } from '#lib/server/auth/session.ts';
 import { DomainError } from '#lib/server/errors.ts';
 import { deleteExpiredRequestErrors, storeRequestError } from '#lib/server/guild/request-errors.ts';
-import { refreshGuildViewAccess } from '#lib/server/guild/access.ts';
+import { refreshGuildViewAccess, withAdminPageAccess } from '#lib/server/guild/access.ts';
 import {
     observeRequest,
     noteResponseStatus,
@@ -154,6 +154,15 @@ export const handle: Handle = async ({ event, resolve }) => {
                     event.route.id?.startsWith('/g/') &&
                     event.params.guildId
                 ) {
+                    if (event.route.id === '/g/[guildId]/admin' && event.locals.actor) {
+                        response = await withAdminPageAccess(
+                            getDb(),
+                            event.locals.actor,
+                            event.params.guildId,
+                            () => resolve(event)
+                        );
+                        return response;
+                    }
                     const accessStarted = performance.now();
                     try {
                         // 내부 이동은 상위 layout을 재사용할 수 있으므로 모든 병렬 load보다 먼저 갱신한다.

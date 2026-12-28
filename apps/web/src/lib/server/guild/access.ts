@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { GuildContext } from '../../features/guild/types.ts';
 import { requireUser } from '../auth/guards.ts';
@@ -5,11 +6,47 @@ import type { Actor } from '../auth/types.ts';
 import type { Database, Transaction } from '../db/types.ts';
 import { guildDiscordSettings, guildMembers, guilds, users } from '../db/schema.ts';
 import { createDiscordClient, DiscordError, isDiscordId, type DiscordClient } from '../discord/client.ts';
-import { fetchGuildMembership, isGuildOperator, synchronizeGuildMembership } from '../discord/membership.ts';
-import { noteVerifiedGuild } from '../operations/context.ts';
+import {
+    adminPageDiscord,
+    fetchGuildMembership,
+    isGuildOperator,
+    synchronizeGuildMembership
+} from '../discord/membership.ts';
+import { notePhase, noteVerifiedGuild } from '../operations/context.ts';
 import { DomainError } from '../errors.ts';
 
 export type GuildAccessDependencies = { db: Database; discord: DiscordClient };
+
+// 관리 GET 하나에서만 레이아웃·관리 탭·서버 선택 목록이 현재 사용자의 동기화 결과를 공유한다.
+const adminPage = new AsyncLocalStorage<{
+    db: Database;
+    userId: string;
+    guildId: string;
+    discord?: DiscordClient;
+    result?: Promise<GuildContext | null>;
+}>();
+
+export function withAdminPageAccess<T>(db: Database, actor: Actor, guildId: string, load: () => Promise<T>) {
+    if (!isDiscordId(actor.userId) || !isDiscordId(guildId)) return load();
+    return adminPage.run({ db, userId: actor.userId, guildId }, load);
+}
+
+function currentAdminPage(db: Database, userId: string, guildId: string) {
+    const page = adminPage.getStore();
+    if (page?.db === db && page.userId === userId && page.guildId === guildId) return page;
+}
+
+export function loadGuildMembership(db: Database, discord: DiscordClient, userId: string, guildId: string) {
+    const page = currentAdminPage(db, userId, guildId);
+    if (!page || page.discord !== discord) return synchronizeGuildMembership(db, discord, userId, guildId);
+    if (!page.result) {
+        const started = performance.now();
+        page.result = synchronizeGuildMembership(db, discord, userId, guildId).finally(() =>
+            notePhase('accessMs', performance.now() - started)
+        );
+    }
+    return page.result;
+}
 
 // 동시에 열리는 화면의 만료된 소속만 묶는다. 쓰기 권한 검사에는 공유하지 않는다.
 const refreshing = new Map<string, Promise<GuildContext | null>>();
@@ -113,6 +150,17 @@ export async function requireGuildView(
     dependencies: { db?: Database } = {}
 ): Promise<GuildContext> {
     const db = dependencies.db ?? (await import('../db/index.ts')).getDb();
+    if (actor && currentAdminPage(db, actor.userId, guildId)) {
+        // 관리 탭과 레이아웃이 동시에 시작해도 갱신 전의 권한을 메뉴에 표시하지 않는다.
+        try {
+            return await requireGuildMember(actor, guildId, { db });
+        } catch (cause) {
+            // 공개 레이아웃은 유지하고 관리 탭에서 같은 연동 오류와 Retry-After를 전달한다.
+            const missing = cause instanceof DomainError && cause.code === 'NOT_FOUND';
+            if (missing || cause instanceof DiscordError) return assertGuildView(db, null, guildId);
+            throw cause;
+        }
+    }
     return assertGuildView(db, actor, guildId);
 }
 
@@ -121,12 +169,18 @@ export async function getGuildAccessDependencies(
     overrides: Partial<GuildAccessDependencies> = {}
 ): Promise<GuildAccessDependencies> {
     let discord = overrides.discord;
+    const db = overrides.db ?? (await import('../db/index.ts')).getDb();
     if (!discord) {
         const { DISCORD_BOT_TOKEN } = await import('$app/env/private');
         if (!DISCORD_BOT_TOKEN?.trim()) throw new DiscordError(503, 'Discord 연동을 사용할 수 없어요');
+        const page = adminPage.getStore();
+        if (page?.db === db && page.discord) return { db, discord: page.discord };
         discord = createDiscordClient({ token: DISCORD_BOT_TOKEN });
+        if (page?.db === db) {
+            discord = adminPageDiscord(discord, page.userId, page.guildId);
+            page.discord = discord;
+        }
     }
-    const db = overrides.db ?? (await import('../db/index.ts')).getDb();
     return { db, discord };
 }
 
@@ -169,7 +223,7 @@ export async function requireGuildMember(
 ): Promise<GuildContext> {
     const user = requireGuildUser(actor, guildId);
     const { db, discord } = await getGuildAccessDependencies(dependencies);
-    const guild = await synchronizeGuildMembership(db, discord, user.userId, guildId);
+    const guild = await loadGuildMembership(db, discord, user.userId, guildId);
     // 다른 서버의 존재 여부를 구분해서 알려 주지 않는다.
     if (!guild) throw new DomainError('NOT_FOUND', '서버를 찾을 수 없어요');
     noteVerifiedGuild(guild.id);

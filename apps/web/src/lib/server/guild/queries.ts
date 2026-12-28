@@ -2,8 +2,7 @@ import { inArray, notInArray } from 'drizzle-orm';
 import type { GuildSummary } from '../../features/guild/types.ts';
 import type { Actor } from '../auth/types.ts';
 import { guilds } from '../db/schema.ts';
-import { synchronizeGuildMembership } from '../discord/membership.ts';
-import { getGuildAccessDependencies, type GuildAccessDependencies } from './access.ts';
+import { getGuildAccessDependencies, loadGuildMembership, type GuildAccessDependencies } from './access.ts';
 
 const LIST_CACHE_MS = 30_000;
 const MAX_CACHED_USERS = 256;
@@ -54,7 +53,7 @@ async function loadAccessibleGuilds(
             try {
                 while (!failed && cursor < botGuilds.length) {
                     const guild = botGuilds[cursor++];
-                    const context = await synchronizeGuildMembership(db, discord, actor.userId, guild.id);
+                    const context = await loadGuildMembership(db, discord, actor.userId, guild.id);
                     if (context) result.push({ id: context.id, name: context.name });
                 }
             } catch (error) {

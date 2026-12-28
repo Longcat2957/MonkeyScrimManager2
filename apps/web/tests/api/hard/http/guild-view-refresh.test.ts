@@ -60,6 +60,85 @@ function permission(node: DataNode | undefined, context: 'guild' | 'scrim') {
     return values[record[context === 'guild' ? 'isAdmin' : 'canManage']!];
 }
 
+test('관리 화면은 소속 만료와 상위 레이아웃 재사용에 관계없이 요청마다 한 번씩 실시간 검증한다', async (t) => {
+    const f = await createHttpFixture(t);
+    const { cookie } = await f.session(HTTP_IDS.manager);
+    await warmGuildList(f, cookie);
+    const path = guildPath + '/admin';
+    const expected = [memberUrl + HTTP_IDS.manager, 'https://discord.com/api/v10/guilds/' + HTTP_IDS.guild];
+    await expire(f);
+    const nodes = await readData(f, path, '1111', cookie);
+    assert.equal(permission(nodes[2], 'guild'), true);
+    assert.equal(nodes.at(-1)?.type, 'data');
+    assert.deepEqual(discordCalls(f), expected);
+
+    f.upstreamCalls.length = 0;
+    const repeated = await readData(f, path, '0001', cookie);
+    assert.equal(repeated[2]?.type, 'skip');
+    assert.equal(repeated.at(-1)?.type, 'data');
+    assert.deepEqual(discordCalls(f), expected);
+});
+
+test('Discord 연동 탭은 실행자와 서버만 재사용하고 봇과 게시 채널을 별도로 확인한다', async (t) => {
+    const f = await createHttpFixture(t);
+    const { cookie } = await f.session(HTTP_IDS.manager);
+    await warmGuildList(f, cookie);
+    const response = await f.request(guildPath + '/admin?tab=discord', { headers: { cookie } });
+    assert.equal(response.status, 200);
+    await response.text();
+    const guild = 'https://discord.com/api/v10/guilds/' + HTTP_IDS.guild;
+    assert.deepEqual(
+        discordCalls(f).sort(),
+        [
+            memberUrl + HTTP_IDS.manager,
+            guild,
+            guild + '/roles',
+            guild + '/channels',
+            'https://discord.com/api/v10/users/@me',
+            memberUrl + HTTP_IDS.bot
+        ].sort()
+    );
+});
+
+test('관리 화면은 서버 선택 목록보다 본문을 먼저 보내고 같은 서버만 소속 확인을 재사용한다', async (t) => {
+    const f = await createHttpFixture(t, [
+        {
+            method: 'GET',
+            url: 'https://discord.com/api/v10/users/@me/guilds?limit=200',
+            body: [HTTP_IDS.guild, HTTP_IDS.otherGuild].map((id) => ({
+                id,
+                name: 'HTTP 검증 서버',
+                icon: null
+            })),
+            delayMs: 550
+        }
+    ]);
+    const { cookie } = await f.session(HTTP_IDS.manager);
+    const response = await f.request(guildPath + '/admin/__data.json', { headers: { cookie } });
+    assert.equal(response.status, 200);
+    const other = 'https://discord.com/api/v10/guilds/' + HTTP_IDS.otherGuild;
+    assert.ok(!discordCalls(f).includes(other));
+    const lines = (await response.text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+    assert.match(JSON.stringify(lines[0].nodes[0]), /pendingGuilds/);
+    assert.equal(lines[0].nodes.at(-1).type, 'data');
+    assert.ok(
+        lines.some((line) => line.type === 'chunk' && JSON.stringify(line).includes(HTTP_IDS.otherGuild))
+    );
+    assert.deepEqual(
+        discordCalls(f).sort(),
+        [
+            memberUrl + HTTP_IDS.manager,
+            'https://discord.com/api/v10/guilds/' + HTTP_IDS.guild,
+            'https://discord.com/api/v10/users/@me/guilds',
+            other + '/members/' + HTTP_IDS.manager,
+            other
+        ].sort()
+    );
+});
+
 test('HTTP: 61초 지난 운영 권한은 공개 GET과 상위 layout 재사용 이동 전에 갱신된다', async (t) => {
     const f = await createHttpFixture(t);
     const path = await createScrim(f);

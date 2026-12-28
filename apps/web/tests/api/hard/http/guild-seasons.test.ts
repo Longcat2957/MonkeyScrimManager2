@@ -25,7 +25,10 @@ async function overview(f: Fixture, cookie: string, guildId: string = HTTP_IDS.g
     });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control') ?? '', /no-store/);
-    const payload = (await response.json()) as { nodes: ({ type: string; data?: unknown[] } | null)[] };
+    // 서버 선택 목록이 뒤늦게 도착해도 시즌 데이터는 첫 줄에 있어야 한다.
+    const payload = JSON.parse((await response.text()).split('\n')[0]!) as {
+        nodes: ({ type: string; data?: unknown[] } | null)[];
+    };
     for (const node of payload.nodes.toReversed()) {
         if (node?.type !== 'data' || !node.data) continue;
         const value = unflatten(node.data) as {
@@ -51,7 +54,7 @@ async function deniedRead(f: Fixture, status: number, cookie?: string) {
     const response = await f.request(adminPath + '/__data.json?tab=seasons', { headers });
     const text = await response.text();
     assert.equal(text.includes(f.season.id), false);
-    const payload = JSON.parse(text) as {
+    const payload = JSON.parse(text.split('\n')[0]!) as {
         nodes?: ({ type?: string; error?: { status?: number } } | null)[];
     };
     assert.ok(
