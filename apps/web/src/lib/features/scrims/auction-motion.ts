@@ -1,3 +1,4 @@
+import { findAuctionMotion, type AuctionMotion } from './auction-motion-catalog.ts';
 import type { AuctionView } from './formation.ts';
 
 // 상황판 위 선수 말의 자리. 대기·유찰은 같은 후보 풀이지만 도착 표시 색이 다르다.
@@ -33,26 +34,18 @@ const auctionTiers = [
 ] as const;
 
 export type AuctionTier = (typeof auctionTiers)[number];
-const roleMotions = {
-    'monkey-king': { source: 'role', id: 'monkey-king' },
-    'diamond-king': { source: 'role', id: 'diamond-king' },
-    's-class': { source: 'role', id: 's-class' },
-    capybara: { source: 'role', id: 'capybara' }
-} as const;
-export type AuctionCardMotion = AuctionTier | (typeof roleMotions)['s-class'];
+export type AuctionCardMotion = AuctionTier | Extract<AuctionMotion, { renderer: 'reveal' }>;
 
 export function auctionTier(history: AuctionView['openPriceHistory']): AuctionTier {
     const average = history?.average ?? 0;
     return auctionTiers.find((tier) => average >= tier.minimum) ?? common;
 }
 
-// 역할 전용 연출이 있으면 가격 등급의 시간과 효과를 섞지 않고 그 연출만 선택한다.
 export function resolveAuctionMotion(
     history: AuctionView['openPriceHistory'],
-    roleMotion: AuctionView['openRoleMotion']
+    motion: AuctionView['openMotion']
 ) {
-    if (roleMotion) return roleMotions[roleMotion];
-    return { source: 'price', ...auctionTier(history) } as const;
+    return findAuctionMotion(motion) ?? ({ renderer: 'reveal', ...auctionTier(history) } as const);
 }
 
 function places(view: AuctionView) {

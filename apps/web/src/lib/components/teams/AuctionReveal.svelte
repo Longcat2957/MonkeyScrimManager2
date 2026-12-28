@@ -32,7 +32,7 @@
         <canvas popover="manual" aria-hidden="true"></canvas>
     {/if}
     {#if tier.id === 's-class'}
-        <div popover="manual" class="mirror-title">S급</div>
+        <div popover="manual" class="mirror-title">{tier.label}</div>
     {/if}
     <div class="stand">
         <div class="boards">

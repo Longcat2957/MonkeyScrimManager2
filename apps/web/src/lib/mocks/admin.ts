@@ -4,6 +4,7 @@ import type {
     GuildDiscordSettingKey,
     GuildDiscordSettings
 } from '#lib/features/guild/types.ts';
+import type { auctionMotionChange } from '#lib/server/guild/auction-motion.ts';
 import { listMockRiotAccounts } from './me.ts';
 import type { GuildAuditEntry, GuildAuditKind } from '#lib/features/guild/audit.ts';
 import type { MockFailure } from './scrims.ts';
@@ -148,6 +149,7 @@ export function listMockMembers(guildId: string, options: { q: string; page: num
         .map((member) => ({
             userId: member.userId,
             displayName: member.displayName,
+            auctionMotion: member.auctionMotion ?? null,
             isAdmin: isAdmin(member, operatorRoleId)
         }))
         .sort(
@@ -170,6 +172,31 @@ export function listMockMembers(guildId: string, options: { q: string; page: num
         total: filtered.length,
         adminCount: all.filter((member) => isAdmin(member, operatorRoleId)).length
     };
+}
+
+export function setMockMemberAuctionMotion(
+    guildId: string,
+    actorId: string,
+    userId: string,
+    change: ReturnType<typeof auctionMotionChange>
+): MockFailure | null {
+    const member = members.get(guildId)?.find((entry) => entry.userId === userId);
+    if (!member) return { status: 404, message: '멤버를 찾을 수 없어요' };
+    const current = member.auctionMotion ?? null;
+    if (current !== (change.before?.id ?? null))
+        return { status: 409, message: '다른 관리자가 먼저 변경했어요. 현재 연출을 확인해 주세요' };
+    const motion = change.after?.id ?? null;
+    if (current === motion) return null;
+    member.auctionMotion = motion;
+    appendAudit(guildId, {
+        kind: 'auction_motion_changed',
+        actor: mockIdentity(guildId, actorId),
+        target: mockIdentity(guildId, userId),
+        account: null,
+        primary: null,
+        setting: change
+    });
+    return null;
 }
 
 export function getMockDiscord(guildId: string, actorId: string) {

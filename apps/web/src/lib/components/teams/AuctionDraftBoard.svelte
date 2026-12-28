@@ -395,7 +395,7 @@
                                     profile={auction.openProfile}
                                     {now}
                                     price={auction.openPriceHistory}
-                                    roleMotion={auction.openRoleMotion}
+                                    motion={auction.openMotion}
                                     {controls}
                                     {drag}
                                     bind:entering

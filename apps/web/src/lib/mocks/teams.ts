@@ -20,6 +20,7 @@ import {
 import { isBestOf } from '#lib/features/scrims/bracket.ts';
 import { TEAM_NAMES } from '#lib/features/scrims/settings.ts';
 import { byCandidateName, orderAuctionCandidates } from '#lib/server/scrims/auction-order.ts';
+import { mockMembers } from './members.ts';
 import { mockAvatarUrl } from './avatar.ts';
 import { mockLatency } from './latency.ts';
 import { seedMockManualFinal } from './bracket.ts';
@@ -297,6 +298,7 @@ type AuctionState = {
     teams: AuctionTeamState[];
     queue: string[];
     open: string | null;
+    openMotion: AuctionView['openMotion'];
     unsold: string[];
     lots: Lot[];
     seq: number;
@@ -349,7 +351,17 @@ function auctionState(scrim: MockScrim): AuctionState {
         captainId: null as string | null,
         startPoints: DEFAULT_POINTS
     }));
-    state = { status: 'setup', teams, queue: [], open: null, unsold: [], lots: [], seq: 0, lastAction: null };
+    state = {
+        status: 'setup',
+        teams,
+        queue: [],
+        open: null,
+        openMotion: null,
+        unsold: [],
+        lots: [],
+        seq: 0,
+        lastAction: null
+    };
     // 이미 편성이 끝난 내전은 팀장 다음 순서로 돌아가며 낙찰된 완료 상태를 만든다.
     if (!['recruit', 'preparing'].includes(scrim.status)) {
         const ids = selected(scrim).map((participant) => participant.registrationId);
@@ -463,7 +475,7 @@ export async function getMockAuction(
         })),
         openLot,
         openPriceHistory: total ? { average: total.sum / total.count, count: total.count } : null,
-        openRoleMotion: null,
+        openMotion: openLot ? state.openMotion : null,
         openProfile: openLot ? mockProfile(openLot, champion) : null,
         queue: state.queue.map(pick).sort(byCandidateName),
         unsold: state.unsold.map(pick),
@@ -584,6 +596,13 @@ export async function confirmMockAuctionFormation(
         : { status: 409, message: '모든 팀에 5명씩 배치해 주세요' };
 }
 
+function openMockLot(scrim: MockScrim, state: AuctionState, participantId: string) {
+    const userId = scrim.participants.find((person) => person.registrationId === participantId)?.userId;
+    state.open = participantId;
+    state.openMotion =
+        mockMembers.get(scrim.guildId)?.find((member) => member.userId === userId)?.auctionMotion ?? null;
+}
+
 export async function drawMockLot(guildId: string, scrimId: string) {
     await wait();
     const target = auctionTarget(guildId, scrimId, 'in_progress');
@@ -592,7 +611,7 @@ export async function drawMockLot(guildId: string, scrimId: string) {
     if (state.open) return { status: 409, message: '이미 진행 중인 후보가 있어요' };
     const next = state.queue.shift();
     if (!next) return { status: 409, message: '대기 중인 후보가 없어요' };
-    state.open = next;
+    openMockLot(target.scrim, state, next);
     state.lastAction = { kind: 'draw', participantId: next };
     return null;
 }
@@ -699,7 +718,7 @@ export async function restoreMockUnsold(guildId: string, scrimId: string, partic
     if (state.open) return { status: 409, message: '진행 중인 후보를 먼저 처리해 주세요' };
     if (!state.unsold.includes(participantId)) return { status: 409, message: '다른 사람이 먼저 변경했어요' };
     state.unsold = state.unsold.filter((id) => id !== participantId);
-    state.open = participantId;
+    openMockLot(target.scrim, state, participantId);
     state.lastAction = { kind: 'restore', participantId };
     return null;
 }

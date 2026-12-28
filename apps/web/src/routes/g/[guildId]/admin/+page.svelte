@@ -5,7 +5,12 @@
     import { goto, invalidate } from '$app/navigation';
     import { navigating, page } from '$app/state';
     import { SERVICE_NAME } from '#lib/branding.ts';
-    import DiscordSettingRow from '#lib/components/admin/DiscordSettingRow.svelte';
+    import SettingMenu from '#lib/components/admin/SettingMenu.svelte';
+    import {
+        auctionMotions,
+        findAuctionMotion,
+        type AuctionMotionId
+    } from '#lib/features/scrims/auction-motion-catalog.ts';
     import GuildAuditHistory from '#lib/components/admin/GuildAuditHistory.svelte';
     import GuildRequestErrors from '#lib/components/admin/GuildRequestErrors.svelte';
     import GuildSeasonManagement from '#lib/components/admin/GuildSeasonManagement.svelte';
@@ -94,6 +99,34 @@
             { ...none, content: NONE, ...(current === null ? CURRENT : {}) },
             ...items.map((item) => ({ ...toAction(item), ...(item.id === current ? CURRENT : {}) }))
         ];
+    }
+
+    const motionOptions = [{ id: null, label: '자동' }, ...auctionMotions];
+
+    function motionChoices(current: AuctionMotionId | null): MenuAction[] {
+        return motionOptions.map(({ id, label }) => ({
+            content: label,
+            desc: id === null ? '평균 낙찰가 기준' : undefined,
+            current: id === current,
+            disabled: id === current
+        }));
+    }
+
+    let savingMotionFor = $state<string | null>(null);
+
+    async function saveMotion(userId: string, current: AuctionMotionId | null, index: number) {
+        const next = motionOptions[index];
+        if (savingMotionFor || !next || next.id === current) return null;
+        savingMotionFor = userId;
+        try {
+            return await postAction('auctionMotion', {
+                userId,
+                expected: current ?? '',
+                motion: next.id ?? ''
+            });
+        } finally {
+            savingMotionFor = null;
+        }
     }
 
     const discord = $derived.by(() => {
@@ -234,15 +267,24 @@
             {#if discord}
                 <ul class="panel divide-y divide-line">
                     {#each discord as item (item.key)}
-                        <DiscordSettingRow
-                            label={item.label}
-                            description={item.description}
-                            value={item.value}
-                            actions={item.actions}
-                            busy={savingKey === item.key}
-                            disabled={Boolean(savingKey)}
-                            onselect={(index) => saveDiscord(item.key, item.ids[index] ?? null)}
-                        />
+                        <li
+                            class="grid min-w-0 items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]"
+                        >
+                            <span class="flex min-w-0 flex-col gap-0.5">
+                                <span class="text-sm font-semibold">{item.label}</span>
+                                <span class="text-ui text-muted">{item.description}</span>
+                            </span>
+                            <div class="min-w-0">
+                                <SettingMenu
+                                    label={item.label}
+                                    value={item.value}
+                                    actions={item.actions}
+                                    busy={savingKey === item.key}
+                                    disabled={Boolean(savingKey)}
+                                    onselect={(index) => saveDiscord(item.key, item.ids[index] ?? null)}
+                                />
+                            </div>
+                        </li>
                     {/each}
                 </ul>
             {:else}
@@ -280,22 +322,24 @@
                             : '서비스에 연결된 멤버가 없어요'}
                     />
                 {:else}
+                    {@const columns =
+                        'md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,0.65fr)_8.75rem_5.5rem]'}
                     <!-- 관리자 여부는 Discord 역할·권한으로 정해지므로 표시만 한다. -->
                     <div
                         aria-hidden="true"
-                        class="hidden items-center gap-4 border-b border-line px-4 py-2 text-xs font-semibold text-muted md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.65fr)_5.5rem]"
+                        class="hidden items-center gap-4 border-b border-line px-4 py-2 text-xs font-semibold text-muted md:grid {columns}"
                     >
                         <span>멤버</span><span>Riot 계정</span>
-                        <span>평균 낙찰가</span>
+                        <span>평균 낙찰가</span><span>경매 연출</span>
                     </div>
                     <ul class="divide-y divide-line">
                         {#each data.members as member (`${page.params.guildId}:${member.userId}`)}
                             {@const primary = member.riotAccounts[0]}
                             <li
-                                class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.65fr)_5.5rem] md:gap-x-4"
+                                class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 {columns} md:gap-x-4"
                             >
                                 <!-- 좁은 화면에서는 멤버 식별 정보 아래에 연결 계정을 둔다. -->
-                                <span class="flex min-w-0 items-center gap-3">
+                                <span class="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
                                     <PlayerFace name={member.displayName} imageUrl={member.iconUrl} />
                                     <span class="flex min-w-0 flex-col">
                                         <span class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -331,9 +375,28 @@
                                         >
                                     {/if}
                                 </span>
+                                <div
+                                    class="col-span-2 mt-1 flex min-w-0 items-start justify-between gap-2 md:col-span-1 md:col-start-4 md:row-start-1 md:mt-0 md:block"
+                                >
+                                    <span
+                                        class="flex min-h-9 items-center pl-11 text-ui text-muted pointer-coarse:min-h-11 md:hidden"
+                                        >경매 연출</span
+                                    >
+                                    <div class="w-35 min-w-0 md:w-full">
+                                        <SettingMenu
+                                            label={`${member.displayName} (${member.userId}) 경매 연출`}
+                                            value={findAuctionMotion(member.auctionMotion)?.label ?? '자동'}
+                                            actions={motionChoices(member.auctionMotion)}
+                                            busy={savingMotionFor === member.userId}
+                                            disabled={Boolean(savingMotionFor)}
+                                            onselect={(index) =>
+                                                saveMotion(member.userId, member.auctionMotion, index)}
+                                        />
+                                    </div>
+                                </div>
                                 <Button
                                     variant="secondary"
-                                    class="col-start-2 row-span-2 row-start-1 justify-self-end md:col-start-4 md:row-span-1"
+                                    class="col-start-2 row-span-2 row-start-2 justify-self-end md:col-start-5 md:row-span-1 md:row-start-1"
                                     onclick={() => ((accountsFor = member.userId), (accountsOpen = true))}
                                 >
                                     Riot 계정<span class="sr-only">

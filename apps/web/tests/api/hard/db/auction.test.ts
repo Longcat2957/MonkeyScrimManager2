@@ -45,53 +45,63 @@ async function fixture(t: TestContext) {
     return { ...f, setup, view, start, draw };
 }
 
-test('호명된 선수의 역할 연출 하나만 원숭이의왕, 다왕, 카피바라, S급 순으로 공개한다', async (t) => {
+test('연출은 호명 당시 지정값을 쓰고 현재 프로필 공개 여부에 따라 보호한다', async (t) => {
     const f = await fixture(t);
     await f.start();
-    assert.equal((await f.view()).openRoleMotion, null);
-    await f.draw();
+    await f.db.update(schema.guildMembers).set({ auctionMotion: 'capybara' });
+    const setup = await f.view();
+    assert.equal(setup.openMotion, null);
+    assert.ok(!JSON.stringify(setup).includes('capybara'));
+    const lotId = await f.draw();
     const open = (await f.view()).openLot!;
-    const roleId = '910000000000000008';
-    const capybaraId = '910000000000000009';
-    const kingId = '910000000000000010';
-    const monkeyId = '910000000000000011';
-    const spacedId = '910000000000000012';
-    const member = (userId: string) =>
-        and(eq(schema.guildMembers.guildId, f.guildId), eq(schema.guildMembers.userId, userId));
-    await f.db.insert(schema.guildDiscordRoles).values([
-        { guildId: f.guildId, roleId, name: 'S급', position: 1 },
-        { guildId: f.guildId, roleId: capybaraId, name: '카피바라', position: 2 },
-        { guildId: f.guildId, roleId: kingId, name: '다왕', position: 3 },
-        { guildId: f.guildId, roleId: monkeyId, name: '원숭이의왕', position: 4 },
-        { guildId: f.guildId, roleId: spacedId, name: '원숭이의 왕', position: 5 }
-    ]);
-    const synced = { roleIds: [roleId], syncedAt: new Date() };
-    await f.db.update(schema.guildMembers).set(synced).where(member(f.manager.userId));
-    assert.equal((await f.view()).openRoleMotion, null);
-    for (const { roleIds, motion } of [
-        { roleIds: [roleId], motion: 's-class' },
-        { roleIds: [capybaraId], motion: 'capybara' },
-        { roleIds: [roleId, capybaraId], motion: 'capybara' },
-        { roleIds: [capybaraId, roleId], motion: 'capybara' },
-        { roleIds: [kingId], motion: 'diamond-king' },
-        { roleIds: [roleId, capybaraId, kingId], motion: 'diamond-king' },
-        { roleIds: [kingId, capybaraId], motion: 'diamond-king' },
-        { roleIds: [spacedId], motion: null },
-        { roleIds: [monkeyId], motion: 'monkey-king' },
-        { roleIds: [roleId, capybaraId, kingId, monkeyId], motion: 'monkey-king' },
-        { roleIds: [monkeyId, kingId], motion: 'monkey-king' },
-        { roleIds: [], motion: null }
-    ]) {
-        await f.db
-            .update(schema.guildMembers)
-            .set({ ...synced, roleIds })
-            .where(member(open.userId!));
-        const manager = await getAuction(f.db, f.manager, f.guildId, f.scrimId, f.access);
-        for (const view of [await f.view(), manager]) {
-            assert.equal(view?.openRoleMotion, motion);
-            for (const id of roleIds) assert.ok(!JSON.stringify(view).includes(id));
-        }
+    const member = and(
+        eq(schema.guildMembers.guildId, f.guildId),
+        eq(schema.guildMembers.userId, open.userId!)
+    );
+    await f.db.update(schema.guildMembers).set({ auctionMotion: 'monkey-king' }).where(member);
+    for (const view of [await f.view(), await getAuction(f.db, f.manager, f.guildId, f.scrimId, f.access)]) {
+        assert.equal(view?.openMotion, 'capybara');
+        assert.equal(JSON.stringify(view).match(/capybara/g)?.length, 1);
+        assert.doesNotMatch(JSON.stringify(view), /monkey-king|auctionMotion/);
     }
+    const user = eq(schema.users.id, open.userId!);
+    await f.db.update(schema.users).set({ publicProfile: false }).where(user);
+    assert.equal((await f.view()).openMotion, null);
+    await f.db.update(schema.users).set({ publicProfile: true }).where(user);
+    await passAuctionLot(f.db, f.manager, f.guildId, f.scrimId, { ...(await f.revision()), lotId }, f.access);
+    assert.equal((await f.view()).openMotion, null);
+    await revertAuctionLot(f.db, f.manager, f.guildId, f.scrimId, await f.revision(), f.access);
+    assert.equal((await f.view()).openMotion, 'capybara');
+    const reopened = await f.view();
+    await passAuctionLot(
+        f.db,
+        f.manager,
+        f.guildId,
+        f.scrimId,
+        { ...(await f.revision()), lotId: reopened.openLotId! },
+        f.access
+    );
+    await restoreAuctionUnsold(
+        f.db,
+        f.manager,
+        f.guildId,
+        f.scrimId,
+        { ...(await f.revision()), participantId: open.participantId },
+        f.access
+    );
+    assert.equal((await f.view()).openMotion, 'monkey-king');
+});
+
+test('같은 이름의 Discord 역할만으로 전용 연출이 생기지 않는다', async (t) => {
+    const f = await fixture(t);
+    const roleId = '910000000000000008';
+    await f.db
+        .insert(schema.guildDiscordRoles)
+        .values({ guildId: f.guildId, roleId, name: 'S급', position: 1 });
+    await f.db.update(schema.guildMembers).set({ roleIds: [roleId] });
+    await f.start();
+    await f.draw();
+    assert.equal((await f.view()).openMotion, null);
 });
 
 function assertPartition(view: AuctionView) {

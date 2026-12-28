@@ -185,6 +185,26 @@ export async function requireGuildAdmin(
     if (!guild.isAdmin) throw new DomainError('FORBIDDEN', '서버를 관리할 권한이 없어요');
     return guild;
 }
+
+/** 서버 관리에서 한 멤버를 변경할 때 실행자의 권한과 대상의 실제 소속을 확인한다. */
+export async function requireGuildMemberManagement(
+    db: Database,
+    actor: Actor | null,
+    guildId: string,
+    userId: string,
+    dependencies: { discord?: DiscordClient }
+) {
+    const user = requireUser(actor);
+    if (!isDiscordId(userId)) throw new DomainError('NOT_FOUND', '멤버를 찾을 수 없어요');
+    await requireGuildAdmin(user, guildId, { db, discord: dependencies.discord });
+    if (user.userId !== userId)
+        await requireGuildMember({ userId, isServiceAdmin: false }, guildId, {
+            db,
+            discord: dependencies.discord
+        });
+    return user;
+}
+
 /** 외부 조회를 끝낸 쓰기 트랜잭션 안에서 현재 소속과 운영자 역할 설정을 다시 확인한다. */
 export async function assertGuildAccess(
     db: Database | Transaction,

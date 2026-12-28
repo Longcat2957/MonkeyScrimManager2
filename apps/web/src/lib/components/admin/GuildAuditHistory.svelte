@@ -8,7 +8,8 @@
         riot_account_linked: 'Riot 계정 연결',
         riot_account_unlinked: 'Riot 계정 연결 해제',
         riot_account_primary_changed: '대표 계정 변경',
-        discord_setting_changed: 'Discord 연동 변경'
+        discord_setting_changed: 'Discord 연동 변경',
+        auction_motion_changed: '경매 연출 변경'
     };
     const settings = {
         operatorRoleId: '운영자 역할',
@@ -50,16 +51,19 @@
                 </div>
                 <div class="grid min-w-0 gap-2 @2xl:border-l @2xl:border-line @2xl:pl-4">
                     {#if entry.setting}
+                        {@const empty = entry.setting.key === 'auctionMotion' ? '자동' : '설정 안 함'}
                         <dl class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui">
-                            <dt class="text-muted">항목</dt>
-                            <dd>{settings[entry.setting.key]}</dd>
+                            {#if entry.setting.key !== 'auctionMotion'}
+                                <dt class="text-muted">항목</dt>
+                                <dd>{settings[entry.setting.key]}</dd>
+                            {/if}
                             <dt class="text-muted">변경 전</dt>
                             <dd class="wrap-anywhere">
-                                {entry.setting.before?.name ?? entry.setting.before?.id ?? '설정 안 함'}
+                                {entry.setting.before?.name ?? entry.setting.before?.id ?? empty}
                             </dd>
                             <dt class="text-muted">변경 후</dt>
                             <dd class="wrap-anywhere">
-                                {entry.setting.after?.name ?? entry.setting.after?.id ?? '설정 안 함'}
+                                {entry.setting.after?.name ?? entry.setting.after?.id ?? empty}
                             </dd>
                         </dl>
                     {:else if entry.kind === 'riot_account_primary_changed' && entry.primary}

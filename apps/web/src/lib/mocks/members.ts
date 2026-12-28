@@ -1,3 +1,4 @@
+import type { AuctionMotionId } from '#lib/features/scrims/auction-motion-catalog.ts';
 import { mockPlayers } from './ranking.ts';
 import { mockScrimPlayers } from './scrim-players.ts';
 import { mockUser } from './session.ts';
@@ -9,6 +10,7 @@ export type MockMember = {
     displayName: string;
     roles: string[];
     manageGuild: boolean;
+    auctionMotion?: AuctionMotionId | null;
 };
 
 export const mockMembers = new Map<string, MockMember[]>([

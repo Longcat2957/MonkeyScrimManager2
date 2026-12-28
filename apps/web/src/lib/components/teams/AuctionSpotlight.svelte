@@ -3,6 +3,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import { auctionPosition, formatMmr, type AuctionPlayer } from '#lib/features/scrims/formation.ts';
+    import type { AuctionMotion } from '#lib/features/scrims/auction-motion-catalog.ts';
     import { hotSpring, BURST_MS } from '#lib/features/scrims/auction-spring.ts';
     import { gatekeeper, REVEAL_MS } from '#lib/features/scrims/auction-gatekeeper.ts';
     import { stoneMonkey, MONKEY_REVEAL_MS } from '#lib/features/scrims/auction-monkey.ts';
@@ -25,12 +26,12 @@
     import maple from '../../assets/auction/capybara/maple.webp';
     import lacquer from '../../assets/auction/capybara/card.webp';
 
+    type Spotlight = Extract<AuctionMotion, { renderer: 'spotlight' }>;
     const scenes = {
         'monkey-king': {
             art: [valley, monolith, vault, sage, awakening],
             draw: stoneMonkey,
             reveal: MONKEY_REVEAL_MS,
-            title: '원숭이의 왕',
             vow: '하늘도 나를 막을 수 없다.',
             frame: circlet
         },
@@ -38,7 +39,6 @@
             art: [threshold, portcullis, arsenal, diamond, master],
             draw: gatekeeper,
             reveal: REVEAL_MS,
-            title: '다이아의 왕',
             vow: '이 위로는 갈 수 없다.',
             frame: diamondWings
         },
@@ -50,11 +50,11 @@
         onfinish
     }: {
         player: AuctionPlayer;
-        motion: keyof typeof scenes;
+        motion: Spotlight;
         onfinish: () => void;
     } = $props();
-    const scene = $derived(scenes[motion]);
-    const king = $derived('title' in scene ? scene : null);
+    const scene = $derived(scenes[motion.id]);
+    const king = $derived('vow' in scene ? scene : null);
     const position = $derived(auctionPosition(player));
     let screen: HTMLDivElement;
     let backdrop: HTMLCanvasElement;
@@ -189,8 +189,8 @@
     <canvas bind:this={backdrop}></canvas>
     <div
         class:royal={!!king}
-        class:sentry={motion === 'diamond-king'}
-        class:monkey={motion === 'monkey-king'}
+        class:sentry={motion.id === 'diamond-king'}
+        class:monkey={motion.id === 'monkey-king'}
         class:lacquer={!king}
         bind:this={card}
     >
@@ -201,7 +201,7 @@
         <strong bind:this={name}>{player.displayName}</strong>
         {#if king}
             <img src={king.frame} alt="" class="crest" data-art />
-            <span class="title">{king.title}</span>
+            <span class="title">{motion.label}</span>
             <span class="vow">{king.vow}</span>
         {:else}
             <div class="lane">

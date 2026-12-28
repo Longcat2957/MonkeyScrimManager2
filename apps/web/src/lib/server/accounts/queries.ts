@@ -223,6 +223,7 @@ export async function listGuildMembers(
                     userId: users.id,
                     displayName,
                     username: users.username,
+                    auctionMotion: guildMembers.auctionMotion,
                     isAdmin,
                     avatarHash: users.avatarHash,
                     profileVisible: sql<boolean>`${users.publicProfile} and ${users.withdrawnAt} is null`

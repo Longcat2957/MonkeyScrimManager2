@@ -72,3 +72,29 @@ test('HTTP 감사 이력의 부분 데이터도 공개하지 않고 실패·동�
     assert.ok(!text.includes('discord_setting_changed'));
     assert.ok(!text.includes('previousSetting'));
 });
+
+test('경매 연출은 관리자만 현재 멤버에게 지정하고 자동으로 해제할 수 있다', async (t) => {
+    const f = await createHttpFixture(t);
+    const manager = await f.session(HTTP_IDS.manager);
+    const member = await f.session(HTTP_IDS.member);
+    const fields = { userId: HTTP_IDS.member, expected: '', motion: 'capybara' };
+    const submit = (values: Record<string, string>, cookie = manager.cookie) =>
+        f.action(adminPath, 'auctionMotion', values, cookie);
+    assertAction(await submit(fields, member.cookie), 403);
+    assertAction(await submit({ ...fields, userId: HTTP_IDS.outsider }), 404);
+    assertAction(await submit({ ...fields, motion: 'toString' }), 400);
+    assertAction(await submit({ ...fields, motion: '원숭이의왕' }), 400);
+    assertAction(await submit(fields), 204);
+    assertAction(await submit({ userId: fields.userId, expected: 'capybara' }), 400);
+    assertAction(await submit({ ...fields, motion: 's-class' }), 409);
+    const headers = { cookie: manager.cookie };
+    const members = await f.request(adminPath, { headers });
+    assert.match(await members.text(), /카피바라/);
+    assertAction(await submit({ ...fields, expected: 'capybara', motion: '' }), 204);
+    const history = await f.request(adminPath + '?tab=audit', { headers });
+    const html = await history.text();
+    assert.match(html, /경매 연출 변경/);
+    assert.match(html, /카피바라/);
+    assert.match(html, /자동/);
+    assert.equal((await f.db.select().from(schema.guildAuditEntries)).length, 2);
+});

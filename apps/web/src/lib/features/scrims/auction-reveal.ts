@@ -6,7 +6,7 @@ import { moonlitMirror } from './auction-mirror.ts';
 // 무대 위 선수 사진과 이름은 매물 카드의 실제 요소다. 공개한 뒤 각각 원래 자리로 착지한다.
 export function revealCandidate(stage: HTMLElement, tier: AuctionCardMotion, onfinish: () => void) {
     const mirror = tier.id === 's-class';
-    const { duration, reveal } = mirror ? { duration: 4400, reveal: 1670 } : tier;
+    const { duration, reveal } = tier;
     const pace = mirror || tier.id === 'ultra' ? 1.6 : tier.id === 'legendary' ? 1.3 : 1;
     const gate = tier.id === 'legendary';
     const impact = tier.id === 'ultra';

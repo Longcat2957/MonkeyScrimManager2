@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { chromium, type Locator, type Page } from 'playwright';
 import { eq } from 'drizzle-orm';
+import { auctionMotions } from '../../src/lib/features/scrims/auction-motion-catalog.ts';
 import { createCaptainRace, FINISH_Y } from '../../src/lib/features/scrims/captain-pinball.ts';
 import type { Database } from '../../src/lib/server/db/types.ts';
 import * as schema from '../../src/lib/server/db/schema.ts';
@@ -40,18 +41,21 @@ async function capture(page: Page, name: string) {
 async function linkAuctionNames(
     db: Database,
     people: { id: string; displayName: string }[],
-    roleIds: string[] = []
+    auctionMotion: schema.GuildMember['auctionMotion'] = null
 ) {
     const users = people.map((person, index) => ({
         id: String(970000000000002100n + BigInt(index)),
         username: person.displayName
     }));
     await db.insert(schema.users).values(users);
-    await db
-        .insert(schema.guildMembers)
-        .values(
-            users.map((user) => ({ guildId: HTTP_IDS.guild, userId: user.id, roleIds, syncedAt: new Date() }))
-        );
+    await db.insert(schema.guildMembers).values(
+        users.map((user) => ({
+            guildId: HTTP_IDS.guild,
+            userId: user.id,
+            auctionMotion,
+            syncedAt: new Date()
+        }))
+    );
     for (const [index, person] of people.entries())
         await db
             .update(schema.scrimParticipants)
@@ -833,14 +837,111 @@ for (const width of [1440, 390]) {
     );
 }
 
+test('연출 변경이 충돌하면 최신값을 보여 주고 같은 멤버에게 다시 지정할 수 있다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 320, userId: HTTP_IDS.manager });
+    const { page } = f;
+    const admin = '/g/' + HTTP_IDS.guild + '/admin';
+    await page.goto(f.url + admin, { waitUntil: 'networkidle' });
+    const manager = await f.session(HTTP_IDS.manager);
+    assertAction(
+        await f.action(
+            admin,
+            'auctionMotion',
+            {
+                userId: HTTP_IDS.member,
+                expected: '',
+                motion: 'capybara'
+            },
+            manager.cookie
+        ),
+        204
+    );
+    const row = page.getByRole('listitem').filter({ has: page.getByText(HTTP_IDS.member, { exact: true }) });
+    const change = row.getByRole('button', { name: /경매 연출 바꾸기/ });
+    await change.click();
+    await page.getByRole('menuitem', { name: '다이아의 왕' }).click();
+    await row.getByRole('alert').waitFor();
+    assert.match(await change.innerText(), /카피바라/);
+    await assertNoOverflow(page, '연출 충돌');
+    await capture(page, 'motion-conflict');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await change.click();
+    await page.getByRole('menuitem', { name: '다이아의 왕' }).click();
+    await row.getByRole('button', { name: /현재 다이아의 왕/ }).waitFor();
+    assert.equal(await row.getByRole('alert').count(), 0);
+    await assertNoOverflow(page, '연출 재지정');
+    await capture(page, 'motion-retry');
+    assert.deepEqual(f.errors, []);
+});
+
+for (const width of [1440, 390]) {
+    test(`멤버별 경매 연출을 지정하고 호명한 뒤 자동으로 되돌린다: ${width}px`, async (t) => {
+        const f = await createBrowserFixture(t, { width, userId: HTTP_IDS.manager });
+        const { page } = f;
+        const a = await prepareHttpAuctionFixture(f);
+        assertAction(await a.setup(), 200);
+        assertAction(await a.action('start'), 200);
+        // 추첨 결과를 고정하지 않고 실제 첫 후보를 테스트 멤버와 연결한다.
+        const [first] = await f.db
+            .select()
+            .from(schema.auctionQueueEntries)
+            .orderBy(schema.auctionQueueEntries.ordinal);
+        await f.db
+            .update(schema.scrimParticipants)
+            .set({ userId: HTTP_IDS.member })
+            .where(eq(schema.scrimParticipants.id, first!.scrimParticipantId));
+        const admin = f.url + '/g/' + HTTP_IDS.guild + '/admin';
+        const label = `HTTP 사용자 (${HTTP_IDS.member}) 경매 연출`;
+        const trigger = (value: string) =>
+            page.getByRole('button', { name: label + ' 바꾸기, 현재 ' + value, exact: true });
+        const menu = page.getByRole('menu', { name: label, exact: true });
+        await page.addInitScript(
+            (mode) => localStorage.setItem('theme-mode', mode),
+            width === 390 ? 'primary' : 'dark'
+        );
+        await page.goto(admin, { waitUntil: 'networkidle' });
+        await trigger('자동').press('Enter');
+        await menu.waitFor();
+        assert.deepEqual(await menu.locator('[role="menuitem"] > span:first-child').allTextContents(), [
+            '자동',
+            ...auctionMotions.map(({ label }) => label)
+        ]);
+        await assertNoOverflow(page, '연출 선택');
+        await capture(page, 'motion-menu-' + width);
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'hidden' });
+        assert.ok(await trigger('자동').evaluate((node) => node === document.activeElement));
+        await trigger('자동').click();
+        await menu.getByRole('menuitem', { name: '원숭이의 왕' }).press('Enter');
+        await trigger('원숭이의 왕').waitFor();
+        await assertNoOverflow(page, '연출 지정');
+        await capture(page, 'motion-set-' + width);
+        await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+        await page.getByRole('button', { name: '다음 후보' }).click();
+        const scene = page.locator('[data-tier="monkey-king"] [popover]:popover-open');
+        await scene.waitFor();
+        await capture(page, 'motion-lot-' + width);
+        await page.keyboard.press('Escape');
+        await scene.waitFor({ state: 'detached' });
+        await page.goto(admin, { waitUntil: 'networkidle' });
+        await trigger('원숭이의 왕').click();
+        await menu.getByRole('menuitem', { name: /^자동/ }).click();
+        await trigger('자동').waitFor();
+        await page.getByRole('button', { name: '변경 이력', exact: true }).click();
+        const changes = page.getByRole('listitem').filter({ hasText: '경매 연출 변경' });
+        await changes.first().waitFor();
+        assert.equal(await changes.count(), 2);
+        assert.match(await changes.first().innerText(), /원숭이의 왕[\s\S]*자동/);
+        await assertNoOverflow(page, '연출 변경 이력');
+        await capture(page, 'motion-history-' + width);
+        assert.deepEqual(f.errors, []);
+    });
+}
+
 test('S급 호명이 끝날 때까지 진행자의 입찰 시간과 막대가 9초로 유지된다', async (t) => {
     const f = await createBrowserFixture(t, { width: 1440, userId: HTTP_IDS.manager });
     const a = await prepareHttpAuctionFixture(f);
-    const roleId = '910000000000000001';
-    await f.db
-        .insert(schema.guildDiscordRoles)
-        .values({ guildId: HTTP_IDS.guild, roleId, name: 'S급', position: 1 });
-    await linkAuctionNames(f.db, a.people, [roleId]);
+    await linkAuctionNames(f.db, a.people, 's-class');
     assertAction(await a.setup(), 200);
     assertAction(await a.action('start'), 200);
     const { page } = f;
@@ -869,11 +970,7 @@ test('S급 호명이 끝날 때까지 진행자의 입찰 시간과 막대가 9�
 test('카피바라 호명은 온천에서 선수 카드를 공개하고 첫 입력에 즉시 입찰로 넘어간다', async (t) => {
     const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.manager });
     const a = await prepareHttpAuctionFixture(f);
-    const roleId = '910000000000000002';
-    await f.db
-        .insert(schema.guildDiscordRoles)
-        .values({ guildId: HTTP_IDS.guild, roleId, name: '카피바라', position: 1 });
-    await linkAuctionNames(f.db, a.people, [roleId]);
+    await linkAuctionNames(f.db, a.people, 'capybara');
     assertAction(await a.setup(), 200);
     assertAction(await a.action('start'), 200);
     const { page } = f;
@@ -924,18 +1021,14 @@ test('카피바라 호명은 온천에서 선수 카드를 공개하고 첫 입�
     assert.deepEqual(f.errors, []);
 });
 
-for (const { role, motion, title, vow } of [
-    { role: '원숭이의왕', motion: 'monkey-king', title: '원숭이의 왕', vow: '하늘도 나를 막을 수 없다.' },
-    { role: '다왕', motion: 'diamond-king', title: '다이아의 왕', vow: '이 위로는 갈 수 없다.' }
-]) {
-    test(`${role} 연출은 호명된 선수를 공개하고 종료 후 9초부터 입찰 시간을 센다`, async (t) => {
+for (const { motion, title, vow } of [
+    { motion: 'monkey-king', title: '원숭이의 왕', vow: '하늘도 나를 막을 수 없다.' },
+    { motion: 'diamond-king', title: '다이아의 왕', vow: '이 위로는 갈 수 없다.' }
+] as const) {
+    test(`${title} 연출은 호명된 선수를 공개하고 종료 후 9초부터 입찰 시간을 센다`, async (t) => {
         const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
         const a = await prepareHttpAuctionFixture(f);
-        const roleId = '910000000000000003';
-        await f.db
-            .insert(schema.guildDiscordRoles)
-            .values({ guildId: HTTP_IDS.guild, roleId, name: role, position: 1 });
-        await linkAuctionNames(f.db, a.people, [roleId]);
+        await linkAuctionNames(f.db, a.people, motion);
         assertAction(await a.setup(), 200);
         assertAction(await a.action('start'), 200);
         const { page } = f;
@@ -968,7 +1061,7 @@ for (const { role, motion, title, vow } of [
         await page.setViewportSize({ width: 390, height: 844 });
         await next.click();
         await stage.waitFor();
-        await assertNoOverflow(page, `${role} 호명`);
+        await assertNoOverflow(page, `${title} 호명`);
         await page.keyboard.press('Escape');
         await stage.waitFor({ state: 'detached', timeout: 1000 });
         await card.getByText('9초', { exact: true }).waitFor();
@@ -989,14 +1082,14 @@ test('관전 중 전설부터 전체 화면을 쓰고 가격 등급명은 숨기
     assertAction(await a.action('start'), 200);
     const { page } = f;
     let average = 400;
-    let roleMotion: string | null = null;
+    let assignedMotion: string | null = null;
     await page.route('**/auction/live', async (route) => {
         const response = await route.fetch({
             headers: { ...route.request().headers(), 'x-forwarded-proto': 'https' }
         });
         const data = await response.json();
         data.auction.openPriceHistory = { average, count: 1 };
-        data.auction.openRoleMotion = roleMotion;
+        data.auction.openMotion = assignedMotion;
         await route.fulfill({ response, json: data });
     });
     await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
@@ -1033,7 +1126,7 @@ test('관전 중 전설부터 전체 화면을 쓰고 가격 등급명은 숨기
     await refresh.click();
     await page.getByText('후보 대기', { exact: true }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
-    roleMotion = 's-class';
+    assignedMotion = 's-class';
     assertAction(await a.action('draw'), 200);
     await refresh.click();
     const mirror = page.locator('[data-tier="s-class"]');
@@ -1054,7 +1147,7 @@ test('관전 중 전설부터 전체 화면을 쓰고 가격 등급명은 숨기
     assertAction(await a.action('revert'), 200);
     await refresh.click();
     await page.getByText('후보 대기', { exact: true }).waitFor();
-    roleMotion = null;
+    assignedMotion = null;
     average = 225;
     assertAction(await a.action('draw'), 200);
     await refresh.click();

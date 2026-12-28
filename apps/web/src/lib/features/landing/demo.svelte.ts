@@ -195,7 +195,7 @@ export class DemoScrim {
             openLot,
             openLotId: state.open,
             openPriceHistory: null,
-            openRoleMotion: null,
+            openMotion: null,
             queue: state.queue
                 .map(player)
                 .toSorted((a, b) => a.displayName.localeCompare(b.displayName, 'ko')),

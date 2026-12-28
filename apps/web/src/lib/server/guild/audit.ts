@@ -25,21 +25,23 @@ type AuditWrite = {
           previousPrimaryAccountId: string | null;
           nextPrimaryAccountId: string | null;
       }
-    | {
-          kind: 'discord_setting_changed';
-          key: GuildDiscordSettingKey;
+    | ((
+          | { kind: 'discord_setting_changed'; key: GuildDiscordSettingKey }
+          | { kind: 'auction_motion_changed'; key: 'auctionMotion'; targetUserId: string }
+      ) & {
           before: { id: string; name: string | null } | null;
           after: { id: string; name: string | null } | null;
-      }
+      })
 );
 
 /** 호출자의 업무 트랜잭션에서 성공한 변경과 감사 기록을 함께 저장한다. */
 export async function writeGuildAudit(tx: Transaction, input: AuditWrite): Promise<void> {
     const identity = { guildId: input.guildId, actorUserId: input.actorUserId, kind: input.kind };
     await tx.insert(guildAuditEntries).values(
-        input.kind === 'discord_setting_changed'
+        'key' in input
             ? {
                   ...identity,
+                  targetUserId: input.kind === 'auction_motion_changed' ? input.targetUserId : null,
                   settingKey: input.key,
                   previousSettingId: input.before?.id ?? null,
                   previousSettingName: input.before?.name ?? null,

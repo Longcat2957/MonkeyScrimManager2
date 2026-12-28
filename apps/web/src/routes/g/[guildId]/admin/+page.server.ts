@@ -10,7 +10,8 @@ import {
     listMockGuildAudit,
     listMockGuildRequestErrors,
     listMockMembers,
-    setMockDiscordSetting
+    setMockDiscordSetting,
+    setMockMemberAuctionMotion
 } from '#lib/mocks/admin.ts';
 import {
     linkMockRiotAccount,
@@ -28,6 +29,7 @@ import { getDb } from '#lib/server/db/index.ts';
 import { DiscordError } from '#lib/server/discord/client.ts';
 import { DomainError } from '#lib/server/errors.ts';
 import { listGuildRequestErrors } from '#lib/server/guild/request-errors.ts';
+import { auctionMotionChange, setMemberAuctionMotion } from '#lib/server/guild/auction-motion.ts';
 import { listGuildAudit } from '#lib/server/guild/audit.ts';
 import { getGuildDiscordSettings, setGuildDiscordSetting } from '#lib/server/guild/settings.ts';
 import { getGuildSeasons, rotateGuildSeason } from '#lib/server/guild/seasons.ts';
@@ -211,6 +213,21 @@ const pageActions: Actions = {
             return fail(failure.status, { ...failure.data, action: 'rotateSeason', values: { name } });
         }
     },
+    auctionMotion: async ({ request, params, locals, setHeaders }) =>
+        runAction(setHeaders, async () => {
+            const { guildId } = params;
+            const preview = isMockGuild(guildId);
+            if (preview) requireMockAdmin(guildId);
+            else requireUser(locals.actor);
+            const data = await request.formData();
+            const userId = field(data, 'userId');
+            const change = auctionMotionChange(data.get('expected'), data.get('motion'));
+            if (preview) {
+                const failure = setMockMemberAuctionMotion(guildId, mockUser.userId, userId, change);
+                return failure ? fail(failure.status, { message: failure.message }) : undefined;
+            }
+            await setMemberAuctionMotion(getDb(), locals.actor, guildId, userId, change);
+        }),
     discord: async ({ request, params, locals, setHeaders }) =>
         runAction(setHeaders, async () => {
             const data = await request.formData();

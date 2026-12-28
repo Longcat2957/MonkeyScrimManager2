@@ -1,7 +1,7 @@
 import type { CaughtError } from '@sveltejs/kit/hooks';
 import { relations, sql } from 'drizzle-orm';
-import type { GuildAuditKind } from '../../features/guild/audit.ts';
-import type { GuildDiscordSettingKey } from '../../features/guild/types.ts';
+import type { GuildAuditKind, GuildAuditSettingKey } from '../../features/guild/audit.ts';
+import type { AuctionMotionId } from '../../features/scrims/auction-motion-catalog.ts';
 import type { TeamCount } from '../../features/scrims/types.ts';
 import type { ServiceAdminEventKind, ServiceAdminEventSource } from '../../features/service-admin.ts';
 import {
@@ -180,6 +180,8 @@ export const guildMembers = pgTable(
             .references(() => users.id, { onDelete: 'cascade' }),
         // Discord 서버별 별명이며 전역 프로필 이름과 분리해서 보관한다.
         nickname: text('nickname'),
+        // 관리자가 직접 지정한다. 비어 있으면 역대 평균 낙찰가로 정한다.
+        auctionMotion: text('auction_motion').$type<AuctionMotionId>(),
         // 해당 길드의 서버 관리자 여부. 웹에서 직접 바꾸지 않고, 봇이 Discord 서버 관리 권한이나
         // guild_discord_settings.operator_role_id 역할 보유 여부로 동기화한다.
         isAdmin: boolean('is_admin').default(false).notNull(),
@@ -330,7 +332,7 @@ export const guildAuditEntries = pgTable(
         // 참조가 삭제되어 null이 된 경우와 처음부터 대표가 없었던 경우를 구분한다.
         previousPrimaryWasSet: boolean('previous_primary_was_set').default(false).notNull(),
         nextPrimaryWasSet: boolean('next_primary_was_set').default(false).notNull(),
-        settingKey: text('setting_key').$type<GuildDiscordSettingKey>(),
+        settingKey: text('setting_key').$type<GuildAuditSettingKey>(),
         previousSettingId: text('previous_setting_id'),
         nextSettingId: text('next_setting_id'),
         previousSettingName: text('previous_setting_name'),
@@ -347,11 +349,11 @@ export const guildAuditEntries = pgTable(
         // 이전 감사 행의 종류도 보존해야 사용자 삭제 시 외래 키 참조만 비울 수 있다.
         check(
             'guild_audit_entries_kind_valid',
-            sql`${table.kind} in ('riot_account_linked', 'riot_account_unlinked', 'riot_account_primary_changed', 'discord_setting_changed', 'auction_seed_price_changed', 'auction_override_price_changed')`
+            sql`${table.kind} in ('riot_account_linked', 'riot_account_unlinked', 'riot_account_primary_changed', 'discord_setting_changed', 'auction_motion_changed', 'auction_seed_price_changed', 'auction_override_price_changed')`
         ),
         check(
             'guild_audit_entries_setting_valid',
-            sql`(${table.kind} = 'discord_setting_changed' and ${table.settingKey} is not null and ${table.settingKey} in ('operatorRoleId', 'recruitmentChannelId', 'entryChannelId', 'resultChannelId')) or (${table.kind} <> 'discord_setting_changed' and ${table.settingKey} is null)`
+            sql`(${table.kind} = 'discord_setting_changed' and ${table.settingKey} is not null and ${table.settingKey} in ('operatorRoleId', 'recruitmentChannelId', 'entryChannelId', 'resultChannelId')) or (${table.kind} = 'auction_motion_changed' and ${table.settingKey} is not null and ${table.settingKey} = 'auctionMotion') or (${table.kind} not in ('discord_setting_changed', 'auction_motion_changed') and ${table.settingKey} is null)`
         ),
         check(
             'guild_audit_entries_primary_presence',
@@ -750,6 +752,8 @@ export const auctionLots = pgTable(
         scrimParticipantId: uuid('scrim_participant_id').notNull(),
         // 경매 전체의 등장 순서이며, 취소된 시도의 순번도 다시 사용하지 않는다.
         sequenceNumber: integer('sequence_number').notNull(),
+        // 진행 중에 멤버 설정이 바뀌어도 같은 매물의 연출은 유지한다.
+        motion: text('motion').$type<AuctionMotionId>(),
         // 등장 당시 기준 포지션이다. 미지정은 null이며 이후 팀 배정 포지션으로 덮어쓰지 않는다.
         position: lolPosition('position'),
         status: auctionLotStatus('status').default('open').notNull(),

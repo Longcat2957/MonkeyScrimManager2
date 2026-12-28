@@ -23,7 +23,7 @@
         profile,
         now,
         price,
-        roleMotion,
+        motion,
         controls,
         drag,
         timer,
@@ -37,7 +37,7 @@
         profile: AuctionView['openProfile'];
         now: number;
         price: AuctionView['openPriceHistory'];
-        roleMotion: AuctionView['openRoleMotion'];
+        motion: AuctionView['openMotion'];
         controls: boolean;
         drag: DragState;
         timer: Snippet;
@@ -53,7 +53,7 @@
     let details = $state(false);
     // 동작 줄이기에서는 뒤집지 않고 같은 자리에서 교차 페이드한다. 처음 그릴 때는 재생하지 않는다.
     let toggled = $state(false);
-    const tier = $derived(resolveAuctionMotion(price, roleMotion));
+    const tier = $derived(resolveAuctionMotion(price, motion));
     const staging = $derived(entering && !retry);
     let card: HTMLDivElement;
     let turn: Animation | undefined;
@@ -177,9 +177,9 @@
                 class:swap={toggled}
             >
                 {#if staging}
-                    {#if tier.source === 'role' && tier.id !== 's-class'}
+                    {#if tier.renderer === 'spotlight'}
                         {#key tier.id}
-                            <AuctionSpotlight {player} motion={tier.id} onfinish={finishEntrance} />
+                            <AuctionSpotlight {player} motion={tier} onfinish={finishEntrance} />
                         {/key}
                     {:else}
                         <AuctionReveal {tier} {position} onfinish={finishEntrance} />

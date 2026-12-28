@@ -1,4 +1,5 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { findAuctionMotion, type AuctionMotionId } from '../../features/scrims/auction-motion-catalog.ts';
 import { TEAM_SIZE, type AuctionView } from '../../features/scrims/formation.ts';
 import { isAllowedTeamCount } from '../../features/scrims/settings.ts';
 import type { Actor } from '../auth/types.ts';
@@ -10,16 +11,17 @@ import {
     auctionQueueEntries,
     auctionTeams,
     auctions,
+    guildMembers,
     scrimParticipants,
     scrims,
-    scrimTeams
+    scrimTeams,
+    users
 } from '../db/schema.ts';
 import { DomainError } from '../errors.ts';
 import { enqueueAuctionJobs } from '../riot/auction-cache.ts';
 import { byCandidateName, orderAuctionCandidates } from './auction-order.ts';
 import { readCaptainRecords } from '../stats/captain-records.ts';
 import { readAuctionPriceHistory } from './auction-prices.ts';
-import { readAuctionRoleMotion } from './auction-role-motion.ts';
 import {
     auctionPlayerLanes,
     auctionTargetProfile,
@@ -132,6 +134,7 @@ async function auctionState(tx: Transaction, row: ScrimRow) {
         .map(({ participant }) => participant.id);
     const action = auction ? await latestAuctionAction(tx, auction.id) : null;
     return {
+        guildId: row.guildId,
         auction,
         teams,
         allTeams,
@@ -261,12 +264,11 @@ export async function getAuction(
                 })),
                 openLot,
                 openLotId: state.open?.id ?? null,
-                openRoleMotion: await readAuctionRoleMotion(tx, guildId, openParticipant, [
-                    { motion: 'monkey-king', roleName: '원숭이의왕' },
-                    { motion: 'diamond-king', roleName: '다왕' },
-                    { motion: 'capybara', roleName: '카피바라' },
-                    { motion: 's-class', roleName: 'S급' }
-                ]),
+                // 호명 후 비공개로 전환해도 전용 연출로 신원이 드러나지 않게 한다.
+                openMotion:
+                    openParticipant?.userId && identities.get(openParticipant.userId)?.profileVisible
+                        ? (findAuctionMotion(state.open?.motion)?.id ?? null)
+                        : null,
                 openPriceHistory: price
                     ? { average: price.auctionAveragePrice, count: price.auctionPurchaseCount }
                     : null,
@@ -416,14 +418,30 @@ async function createLot(
     tx: Transaction,
     state: MutableState,
     participantId: string,
-    status: 'open' | 'sold' = 'open'
+    options: { status?: 'sold'; motion?: AuctionMotionId | null } = {}
 ) {
-    if (
-        state.occupied.has(participantId) ||
-        state.open?.scrimParticipantId === participantId ||
-        !state.selected.some(({ participant }) => participant.id === participantId)
-    )
+    const { status = 'open' } = options;
+    const selected = state.selected.find(({ participant }) => participant.id === participantId);
+    if (state.occupied.has(participantId) || state.open?.scrimParticipantId === participantId || !selected)
         throw new DomainError('CONFLICT', '진행할 수 없는 후보예요');
+    // 새 호명 시에만 설정을 읽는다. 되돌리기는 자동(null)을 포함해 원래 매물의 값을 그대로 쓴다.
+    let motion = options.motion;
+    const userId = selected.participant.userId;
+    if (status === 'open' && motion === undefined && userId) {
+        const [member] = await tx
+            .select({ motion: guildMembers.auctionMotion })
+            .from(guildMembers)
+            .innerJoin(users, eq(users.id, guildMembers.userId))
+            .where(
+                and(
+                    eq(guildMembers.guildId, state.guildId),
+                    eq(guildMembers.userId, userId),
+                    eq(users.publicProfile, true),
+                    isNull(users.withdrawnAt)
+                )
+            );
+        motion = member?.motion;
+    }
     const [lot] = await tx
         .insert(auctionLots)
         .values({
@@ -431,6 +449,7 @@ async function createLot(
             auctionId: state.auction.id,
             scrimParticipantId: participantId,
             status,
+            motion,
             closedAt: status === 'sold' ? sql`now()` : null,
             sequenceNumber: (state.lots.at(-1)?.sequenceNumber ?? 0) + 1
         })
@@ -781,7 +800,7 @@ export async function assignAuctionCandidate(
                 row,
                 user,
                 state,
-                await createLot(tx, state, input.participantId, 'sold'),
+                await createLot(tx, state, input.participantId, { status: 'sold' }),
                 input.teamId,
                 null,
                 queued ? 'assign_queued' : 'assign_unsold',
@@ -913,7 +932,7 @@ export async function revertAuctionLot(
                 });
             } else if (!opening && action.kind !== 'assign_unsold') {
                 state.occupied.delete(lot.scrimParticipantId);
-                await createLot(tx, state, lot.scrimParticipantId);
+                await createLot(tx, state, lot.scrimParticipantId, { motion: lot.motion });
             }
             // 역기록도 최신 행위다. 새 행위 전의 연속 스택 되감기는 제공하지 않는다.
             await recordAuctionAction(tx, state.auction, user.userId, {

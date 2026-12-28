@@ -1,5 +1,4 @@
 import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
-import { requireUser } from '../auth/guards.ts';
 import type { Actor } from '../auth/types.ts';
 import type { Database, Transaction } from '../db/types.ts';
 import {
@@ -10,9 +9,8 @@ import {
     scrims,
     users
 } from '../db/schema.ts';
-import { isDiscordId } from '../discord/client.ts';
 import { DomainError } from '../errors.ts';
-import { assertGuildAccess, requireGuildAdmin, requireGuildMember } from '../guild/access.ts';
+import { assertGuildAccess, requireGuildMemberManagement } from '../guild/access.ts';
 import { writeGuildAudit } from '../guild/audit.ts';
 import { ACTIVE_SCRIM_STATUSES, resolveRiotAccount, type AccountDependencies } from './queries.ts';
 
@@ -21,24 +19,6 @@ function accountId(value: string): string {
         throw new DomainError('INVALID_INPUT', '계정을 다시 확인해 주세요');
     }
     return value;
-}
-
-async function authorize(
-    db: Database,
-    actor: Actor | null,
-    guildId: string,
-    userId: string,
-    dependencies: AccountDependencies
-) {
-    const user = requireUser(actor);
-    if (!isDiscordId(userId)) throw new DomainError('NOT_FOUND', '멤버를 찾을 수 없어요');
-    await requireGuildAdmin(user, guildId, { db, discord: dependencies.discord });
-    if (user.userId !== userId)
-        await requireGuildMember({ userId, isServiceAdmin: false }, guildId, {
-            db,
-            discord: dependencies.discord
-        });
-    return user;
 }
 
 /** 신청과 동일하게 사용자 → 계정 ID 순서로 잠근다. 외래키 검사의 KEY SHARE는 막지 않는다. */
@@ -107,7 +87,7 @@ export async function linkRiotAccount(
     riotId: string,
     dependencies: AccountDependencies = {}
 ): Promise<void> {
-    const user = await authorize(db, actor, guildId, userId, dependencies);
+    const user = await requireGuildMemberManagement(db, actor, guildId, userId, dependencies);
     const lookup = await resolveRiotAccount(user, riotId, dependencies);
     await db.transaction(async (tx) => {
         const { identities, links } = await lockAccounts(tx, user, guildId, userId, lookup.puuid);
@@ -173,7 +153,7 @@ export async function setPrimaryRiotAccount(
     dependencies: AccountDependencies = {}
 ): Promise<void> {
     accountId(id);
-    const user = await authorize(db, actor, guildId, userId, dependencies);
+    const user = await requireGuildMemberManagement(db, actor, guildId, userId, dependencies);
     await db.transaction(async (tx) => {
         const { links } = await lockAccounts(tx, user, guildId, userId);
         const target = links.find((account) => account.riotAccountId === id);
@@ -208,7 +188,7 @@ export async function unlinkRiotAccount(
     dependencies: AccountDependencies = {}
 ): Promise<void> {
     accountId(id);
-    const user = await authorize(db, actor, guildId, userId, dependencies);
+    const user = await requireGuildMemberManagement(db, actor, guildId, userId, dependencies);
     await db.transaction(async (tx) => {
         const { links } = await lockAccounts(tx, user, guildId, userId);
         const target = links.find((account) => account.riotAccountId === id);

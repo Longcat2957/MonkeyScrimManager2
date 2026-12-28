@@ -40,6 +40,7 @@ export const errorActionLabels = {
     move: '선수 배치',
     rotateSeason: '시즌 전환',
     discord: 'Discord 설정',
+    auctionMotion: '경매 연출 변경',
     lookup: '계정 조회',
     link: '계정 연결',
     primary: '대표 계정 지정',

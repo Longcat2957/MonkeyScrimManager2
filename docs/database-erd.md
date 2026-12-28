@@ -120,6 +120,7 @@ erDiagram
         text guild_id PK, FK
         text user_id PK, FK
         text nickname "서버 별명, NULL 허용"
+        text auction_motion "관리자 지정 호명 연출, NULL이면 자동"
         boolean is_admin "표시용 동기화 값"
         boolean manage_guild
         text_array role_ids
@@ -184,6 +185,8 @@ erDiagram
 ```
 
 웹 서버는 Bot 토큰으로 Discord 소속·실효 서버 관리 권한·역할·채널을 확인하고 저장한다.
+`0026_member_auction_motion`은 동기화된 공개 멤버의 기존 전용 연출을 원숭이의왕 → 다왕 → 카피바라 → S급 순으로 한 번만 옮긴다. 이후 `guild_members.auction_motion`은 관리자 변경으로만 갱신하며 Discord 역할 동기화와 독립적이다.
+
 `guild_members.is_admin`만 신뢰해 조작을 허용하지 않는다. 쓰기 전 실제 Discord를 조회하고 트랜잭션 안에서도
 활성·소속·동기화 시각·현재 운영자 역할 설정을 재검사한다. 역할 변경 후 실행자의 관리 권한을 유지해야 하며,
 게시 채널은 채널 overwrite와 timeout을 반영해 봇의 보기·메시지 전송·메시지 기록 읽기 권한을 확인한다.
@@ -471,6 +474,7 @@ erDiagram
         uuid auction_id FK
         uuid scrim_participant_id FK
         integer sequence_number
+        text motion "호명 당시 전용 연출, NULL이면 자동"
         enum status
         timestamptz opened_at
         timestamptz closed_at "open이면 NULL, 그 외 필수"
