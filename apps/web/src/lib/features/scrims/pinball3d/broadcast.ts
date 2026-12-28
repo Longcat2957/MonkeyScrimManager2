@@ -337,7 +337,8 @@ export function broadcast(canvas: HTMLCanvasElement, replay: Replay, slots: numb
         if (!view.spotlight)
             labels(ctx, visible, priority, names, width, height, frame.time, resized || view.cut, layout);
         const { id, targetId, elapsed } = frame.skill;
-        if (elapsed >= -SKILL_LEAD && elapsed < SKILL_DURATION) {
+        const showingSkill = elapsed >= -SKILL_LEAD && elapsed < SKILL_DURATION;
+        if (showingSkill) {
             const label = (i: number) => {
                 const letters = Array.from(names[i]!);
                 const limit = targetId === null ? 14 : 6;
@@ -364,5 +365,6 @@ export function broadcast(canvas: HTMLCanvasElement, replay: Replay, slots: numb
             focus,
             width
         );
+        return { width, visible, showingSkill };
     };
 }

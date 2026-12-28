@@ -63,7 +63,7 @@
     class={[
         'm-auto overflow-hidden rounded-box border border-line-strong bg-surface p-0 text-ink backdrop:bg-black/60',
         expanded
-            ? 'max-h-[90dvh] w-[94vw]'
+            ? 'max-h-[calc(100dvh-1.5rem)] w-[94vw] md:max-h-[90dvh]'
             : ['max-h-[85dvh]', wide ? 'w-[min(62rem,calc(100%-1rem))]' : 'w-[min(36rem,calc(100%-2rem))]']
     ]}
     aria-labelledby={`${id}-title`}

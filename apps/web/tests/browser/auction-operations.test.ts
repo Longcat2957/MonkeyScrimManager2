@@ -1409,6 +1409,59 @@ test(
     }
 );
 
+test('3D 팀장 핀볼은 효과음과 BGM을 따로 기억하고 건너뛰면 재생을 끝낸다', { timeout: 45_000 }, async (t) => {
+    const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.manager });
+    const a = await prepareHttpAuctionFixture(f);
+    await linkAuctionNames(f.db, a.people);
+    const { page } = f;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const files: string[] = [];
+    page.on('request', (request) => {
+        const extension = new URL(request.url()).pathname.match(/\.(mp3|wav)$/)?.[1];
+        if (extension) files.push(extension);
+    });
+    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    const trigger = page.getByRole('button', { name: '핀볼 추첨', exact: true });
+    const dialog = page.getByRole('dialog', { name: '팀장 핀볼 추첨' });
+    const effects = dialog.getByRole('switch', { name: '효과음' });
+    const music = dialog.getByRole('switch', { name: 'BGM' });
+    await trigger.click();
+    await music.press('Space');
+    await page.reload({ waitUntil: 'networkidle' });
+    await trigger.click();
+    assert.equal(await music.isChecked(), false);
+    assert.equal(await effects.isChecked(), true);
+    assert.deepEqual(files, []);
+
+    // 실제 디코딩과 재생은 유지하고 시작한 소스와 오디오 컨텍스트만 관찰한다.
+    const playback = await page.evaluateHandle(() => {
+        const sources: AudioBufferSourceNode[] = [];
+        const original = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function (...args) {
+            original.apply(this, args);
+            sources.push(this);
+        };
+        return sources;
+    });
+    await dialog.getByRole('button', { name: '추첨 시작' }).click();
+    await page.waitForFunction((sources) => sources.some((s) => !s.loop), playback);
+    assert.deepEqual(files, ['wav']);
+    await effects.click();
+    await music.click();
+    await page.waitForFunction((sources) => sources.some((s) => s.loop && s.loopStart > 0), playback);
+    assert.deepEqual(files, ['wav', 'mp3']);
+    await capture(page, '3d-audio-mobile');
+    await dialog.getByRole('button', { name: '결과 바로 보기' }).click();
+    await dialog.getByRole('button', { name: '팀장 배정' }).waitFor();
+    await page.waitForFunction((sources) => sources.every((s) => s.context.state === 'closed'), playback);
+    await dialog.getByRole('button', { name: '다시 추첨' }).click();
+    assert.equal(await effects.isChecked(), false);
+    assert.equal(await music.isChecked(), true);
+    await dialog.getByRole('combobox', { name: '경기장' }).selectOption('2D');
+    assert.equal(await dialog.getByRole('switch').count(), 0);
+    assert.deepEqual(f.errors, []);
+});
+
 test(
     '3D 팀장 핀볼은 같은 추첨을 개별 추적·평면 중계·건너뛰기에서도 일관되게 배정한다',
     { timeout: 90_000 },

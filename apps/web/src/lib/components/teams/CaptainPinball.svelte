@@ -4,6 +4,12 @@
     import CheckboxField from '#lib/components/common/CheckboxField.svelte';
     import Dialog from '#lib/components/common/Dialog.svelte';
     import SelectField from '#lib/components/common/SelectField.svelte';
+    import SwitchCell from '#lib/components/common/SwitchCell.svelte';
+    import {
+        audioPreferences,
+        createPinballAudio,
+        type Channel
+    } from '#lib/features/scrims/pinball3d/audio.ts';
     import { createCaptainRace } from '#lib/features/scrims/captain-pinball.ts';
     import CaptainPinball3D from './CaptainPinball3D.svelte';
     import { marbleColor } from '#lib/features/scrims/pinball3d/palette.ts';
@@ -45,6 +51,8 @@
     let track = $state<CaptainPinballTrack>();
     let follow = $state('');
     let fast = $state(false);
+    const sound = $state(audioPreferences());
+    let audio = $state.raw<ReturnType<typeof createPinballAudio>>();
     let stageHeading = $state<HTMLElement>();
     const cameraOptions = $derived([
         { value: '', label: '자동 중계' },
@@ -55,6 +63,16 @@
     ]);
     const target = $derived(players.findIndex((player) => player.participantId === follow));
     let frame = 0;
+
+    function changeSound(channel: Channel, enabled: boolean) {
+        sound[channel] = enabled;
+        audio?.sync();
+        try {
+            localStorage.setItem('pinball-' + channel, enabled ? 'on' : 'off');
+        } catch {
+            // 로컬 저장소를 쓸 수 없어도 이번 추첨에는 반영한다.
+        }
+    }
 
     function prepare() {
         if (!available) return;
@@ -77,7 +95,10 @@
         follow = '';
         fast = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         void tick().then(() => stageHeading?.focus({ preventScroll: true }));
-        if (mode === '3D') return;
+        if (mode === '3D') {
+            if (!fast) audio = createPinballAudio(sound);
+            return;
+        }
         race = createCaptainRace(players.length);
         const releaseAt = performance.now() + 950;
         let previous = releaseAt;
@@ -102,6 +123,8 @@
         if (open && (!available || lineup !== entered)) open = false;
     });
     function stop() {
+        audio?.stop();
+        audio = undefined;
         if (frame) cancelAnimationFrame(frame);
         frame = 0;
     }
@@ -141,7 +164,10 @@
         if (tail.some((id, i) => id !== standings[i])) standings = tail;
         if (target >= 0 && order.indexOf(target) < arrived) follow = '';
         phase = done ? 'result' : 'running';
-        if (phase === 'result') void tick().then(() => stageHeading?.focus({ preventScroll: true }));
+        if (phase === 'result') {
+            audio?.finish();
+            void tick().then(() => stageHeading?.focus({ preventScroll: true }));
+        }
     }
 
     function assign() {
@@ -254,6 +280,7 @@
                             slots={slots.length}
                             follow={target}
                             {fast}
+                            {audio}
                             onready={() => (phase = 'ready')}
                             onrace={update3D}
                             onerror={() => {
@@ -321,7 +348,24 @@
     {/if}
     {#snippet footer()}
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <p aria-live="polite" class="min-w-0 flex-[1_1_13rem] text-ui text-ink-2">
+            {#if mode === '3D' && phase !== 'result'}
+                <div class={['grid w-full grid-cols-2 divide-x divide-line', immersive && 'sm:w-64']}>
+                    <SwitchCell
+                        title="효과음"
+                        active={sound.effects}
+                        onchange={(on) => changeSound('effects', on)}
+                    />
+                    <SwitchCell
+                        title="BGM"
+                        active={sound.music}
+                        onchange={(on) => changeSound('music', on)}
+                    />
+                </div>
+            {/if}
+            <p
+                aria-live="polite"
+                class={['min-w-0 text-ui text-ink-2', immersive ? 'flex-[1_1_7rem]' : 'flex-[1_1_13rem]']}
+            >
                 {#if phase === 'select'}
                     {#if players.length < slots.length}
                         팀장 {slots.length}명을 뽑으려면 {slots.length - players.length}명이 더 필요해요.
@@ -341,7 +385,14 @@
                     <Button variant="secondary" onclick={prepare}>다시 추첨</Button>
                     <Button variant="primary" onclick={assign}>팀장 배정</Button>
                 {:else}
-                    <Button variant="secondary" disabled={fast} onclick={() => (fast = true)}>
+                    <Button
+                        variant="secondary"
+                        disabled={fast}
+                        onclick={() => {
+                            fast = true;
+                            audio?.stop();
+                        }}
+                    >
                         결과 바로 보기
                     </Button>
                 {/if}
