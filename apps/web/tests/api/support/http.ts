@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import type { TestContext } from 'node:test';
 import { newSession } from '../../../src/lib/server/auth/session-core.ts';
 import * as tables from '../../../src/lib/server/db/schema.ts';
-import { createTestDatabase } from './database.ts';
+import { createTestDatabase, type FixtureScope } from './database.ts';
 
 export const HTTP_IDS = {
     guild: '970000000000000001',
@@ -187,7 +186,7 @@ export function fixtureUpstreams(): UpstreamRule[] {
 
 /** 웹은 실제 DB 세션, 봇은 전용 서비스 토큰으로 인증한다. 테스트용 운영 endpoint는 없다. */
 export async function createHttpFixture(
-    t: TestContext,
+    t: FixtureScope,
     overrides: UpstreamRule[] = [],
     options: HttpFixtureOptions = {}
 ) {

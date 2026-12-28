@@ -1,6 +1,17 @@
 <script lang="ts">
+    import auctionGif from '#lib/assets/docs/auction.gif';
+    import auction from '#lib/assets/docs/auction.png';
+    import bracket from '#lib/assets/docs/bracket.png';
+    import cancel from '#lib/assets/docs/cancel.png';
+    import formationGif from '#lib/assets/docs/formation.gif';
+    import formation from '#lib/assets/docs/formation.png';
+    import recruitGif from '#lib/assets/docs/recruit.gif';
+    import recruit from '#lib/assets/docs/recruit.png';
+    import roflGif from '#lib/assets/docs/rofl.gif';
+    import rofl from '#lib/assets/docs/rofl.png';
     import { SERVICE_NAME } from '#lib/branding.ts';
     import AccessibleAccordion from '#lib/components/common/AccessibleAccordion.svelte';
+    import DocExample from '#lib/components/docs/DocExample.svelte';
     import DocLayout from '#lib/components/docs/DocLayout.svelte';
     import DocSection from '#lib/components/docs/DocSection.svelte';
     import { docHeadings } from '#lib/components/docs/toc.ts';
@@ -53,23 +64,30 @@
 
 <DocLayout title="이용 안내" {sections}>
     <DocSection id="recruit" title={titles.recruit}>
+        <h3>웹에서 신청하기</h3>
         <p>
-            Discord 모집 글에서 <strong>참가하기</strong>를 누르고 희망 포지션을 골라 제출하세요. 늦게 합류할
-            때도 여러 라인을 고를 수 있어요. 비워 두면 <strong>상관없음</strong>으로 신청돼요. 웹 사전
-            가입이나 Riot 계정 연결은 필요하지 않아요. 신청 상태는 <strong>내 신청</strong>에서 확인하세요.
+            로그인한 뒤 서버의 <strong>내전</strong> 메뉴에서 참가할 내전을 열어요.
+            <strong>내 신청</strong>에서 <strong>신청하기</strong>를 누르면 바로 신청돼요. 희망 포지션이나
+            연결된 Riot 계정을 바꾸려면 <strong>수정</strong>을 누르세요.
         </p>
-        <ol>
-            <li>웹에서는 로그인한 뒤 서버의 <strong>내전</strong> 메뉴에서 참가할 내전을 열어요.</li>
-            <li>
-                <strong>신청하기</strong>에서 희망 포지션을 고르고 신청해요. 연결된 Riot 계정이 있으면 함께
-                선택할 수 있어요.
-            </li>
-            <li>
-                모집이 끝나기 전까지는 <strong>내 신청</strong>에서 계정·포지션을 바꾸거나 신청을 철회할 수
-                있어요.
-            </li>
-        </ol>
-        <p>신청하면 선발 자리가 남아 있을 때 바로 선발되고, 다 찼으면 대기가 돼요.</p>
+        <DocExample
+            title="참가 신청 후 탑과 미드 선택"
+            alt="참가자 목록 오른쪽 내 신청에서 수정 창을 열고 탑과 미드만 체크한 뒤 저장하는 화면"
+            still={recruit}
+            gif={recruitGif}
+            width={1008}
+            height={536}
+        />
+        <p>
+            선발 자리가 남아 있으면 <strong>선발됨</strong>, 다 찼으면 <strong>대기 중</strong>으로 표시돼요.
+            모집이 끝나기 전에는 <strong>신청 철회</strong>도 가능해요.
+        </p>
+        <h3>Discord에서 신청하기</h3>
+        <p>
+            모집 글에서 <strong>참가하기</strong>를 누르고 희망 포지션을 골라 제출하세요. 늦게 합류할 때도
+            여러 라인을 고를 수 있어요. 비워 두면 <strong>상관없음</strong>으로 신청돼요. 웹 사전 가입이나
+            Riot 계정 연결은 필요하지 않아요.
+        </p>
     </DocSection>
     <DocSection id="teams" title={titles.teams}>
         <p>
@@ -84,21 +102,49 @@
         </p>
         <h3>수동 편성</h3>
         <p>
-            운영자가 참가자를 팀의 포지션 자리로 끌어 놓거나, 참가자를 누른 뒤 자리를 눌러 배치해요. 자리에
-            사람이 있으면 서로 바뀌어요. 모두 배치하고 <strong>편성 확정</strong>을 누르면 대진 화면으로
-            이동해요. 2팀 내전도 여기서 바로 시작하지 않아요.
+            <strong>미배정</strong> 목록에서 참가자를 고른 뒤 원하는 팀의 포지션에서
+            <strong>여기에 배치</strong>를 누르세요. 자리로 직접 끌어 놓아도 돼요. 이미 사람이 있는 자리를
+            고르면 두 사람이 서로 자리를 바꿔요.
+        </p>
+        <DocExample
+            title="달빛소나타를 1팀 탑에 배치"
+            alt="선택한 참가자 아래로 1팀의 탑 자리에 배치 버튼이 나타난 화면"
+            still={formation}
+            gif={formationGif}
+            width={1008}
+            height={532}
+        />
+        <p>
+            모두 배치하고 <strong>편성 확정</strong>을 누르면 대진 화면으로 이동해요. 2팀 내전도 대진 화면에서
+            시작해요.
         </p>
         <h3>경매</h3>
         <p>
-            운영자가 팀장과 팀별 시작 포인트를 정한 뒤 경매를 시작해요. 후보가 한 명씩 올라오면 팀마다
-            입찰가를 정해 낙찰하거나 유찰해요.
+            운영자가 팀장과 팀별 시작 포인트를 정한 뒤 경매를 시작해요. 팀장을 추첨하려면 <strong
+                >핀볼 추첨</strong
+            >에서 제외할 사람을 고르고 <strong>추첨 시작</strong>을 누르세요. 결과를 확인한 뒤
+            <strong>팀장 배정</strong>을 눌러요.
         </p>
-        <ul>
+        <ol>
+            <li><strong>다음 후보</strong>를 눌러 경매할 참가자를 불러요.</li>
             <li>
-                입찰가는 직접 입력하거나 <strong>−50</strong>·<strong>−10</strong>·<strong>+10</strong
-                >·<strong>+50</strong>
-                버튼으로 조정해요.
+                팀별 입찰가를 입력하거나 <strong>−50</strong>·<strong>−10</strong>·<strong>+10</strong
+                >·<strong>+50</strong> 버튼으로 조정해요.
             </li>
+            <li>
+                영입할 팀의 <strong>낙찰</strong>을 누르세요. 영입할 팀이 없으면 <strong>유찰</strong>을
+                눌러요.
+            </li>
+        </ol>
+        <DocExample
+            title="1팀이 Ari를 20P에 영입"
+            alt="1팀의 입찰가를 10P씩 두 번 올리고 낙찰하면 남은 포인트가 100P에서 80P로 줄어드는 화면"
+            still={auction}
+            gif={auctionGif}
+            width={1008}
+            height={530}
+        />
+        <ul>
             <li>
                 현재 후보는 팀으로 끌거나 후보 목록의 <strong>수동 배치</strong>로 가격 없이 배치할 수 있어요.
             </li>
@@ -117,6 +163,13 @@
             <li>4팀은 준결승 두 경기의 승자끼리 결승을 치러요.</li>
         </ul>
         <p>진출 팀이 정해진 결승이나 다음 세트의 블루 팀은 경기 상세에서 정해요. 나머지 팀은 레드예요.</p>
+        <DocExample
+            title="2팀 내전의 결승 대진"
+            alt="대진·경기 탭에서 두 팀의 점수와 진행 중인 3전 2선승 결승을 보여 주는 화면"
+            still={bracket}
+            width={1008}
+            height={158}
+        />
         <p>
             내전이 끝나면 <strong>결과</strong> 메뉴에서 경기별 점수와 진출 결과를 볼 수 있어요. 한 경기로 끝난
             내전은 기록된 세트가 있는 경기 상세로 바로 이동해요.
@@ -131,18 +184,31 @@
         <ol>
             <li>세트가 끝나면 League of Legends 클라이언트에서 리플레이 파일(.rofl)을 저장해요.</li>
             <li>
-                <strong>경기 기록</strong>에서 진행 중인 경기를 열고 <strong>ROFL 업로드</strong>를 눌러요.
+                내전의 <strong>대진·경기</strong>에서 진행 중인 경기를 열고 <strong>ROFL 업로드</strong>를
+                눌러요.
             </li>
-            <li>표시된 세트 번호를 확인해요. 예정된 블루 팀이 비어 있거나 실제 진영과 다르면 바로잡아요.</li>
             <li>
-                해당 세트의 파일 하나를 고르고, 표시된 블루·레드 팀이 맞는지 체크한 뒤
-                <strong>업로드</strong>를 눌러요. 파일은 64MB 이하여야 해요.
+                세트 번호를 확인하고 <strong>ROFL 선택</strong>에서 해당 세트의 파일 하나를 골라요. 파일은
+                64MB 이하여야 해요.
+            </li>
+            <li>
+                실제 블루 팀을 선택하고 양 팀 진영이 맞다는 항목에 체크한 뒤 <strong>미리보기</strong>를
+                눌러요.
+            </li>
+            <li>
+                승패, 출전자와 Riot 계정을 확인하세요. 맞으면 <strong>이대로 등록</strong>을 누르고, 잘못 고른
+                파일이나 진영은 <strong>수정</strong>을 눌러 바꿔요.
             </li>
         </ol>
-        <p>
-            정상 파일은 승인 없이 바로 기록되고, 한 팀이 과반을 이기면 경기가 끝나요. 원본 파일은 보관하지
-            않아요.
-        </p>
+        <DocExample
+            title="블루 1팀의 1세트 승리 기록"
+            alt="리플레이 파일을 고르고 블루 1팀과 레드 2팀을 확인해 미리보기에서 결과를 등록하는 화면"
+            still={rofl}
+            gif={roflGif}
+            width={1008}
+            height={752}
+        />
+        <p>등록한 세트는 바로 기록되고 한 팀이 과반을 이기면 경기가 끝나요. 원본 파일은 보관하지 않아요.</p>
         <p>
             첫 ROFL 결과를 기록할 때 확정 출전 정보와 선택한 블루 팀을 기준으로 Riot 계정이 연결돼요. 서버별
             연결 계정은 <strong>내 정보</strong>에서 확인할 수 있어요.
@@ -161,12 +227,12 @@
         </p>
         <ul>
             <li>
-                <strong>방식 다시 고르기</strong>: 지금까지의 편성을 지우고 편성 방식 선택으로 돌아가요. 수동
-                편성과 경매(준비·진행 중) 모두에서 쓸 수 있어요.
+                <strong>방식 다시 고르기</strong>를 누르면 지금까지의 편성을 지우고 편성 방식 선택으로
+                돌아가요. 수동 편성과 경매(준비·진행 중) 모두에서 쓸 수 있어요.
             </li>
             <li>
-                <strong>팀장 다시 정하기</strong>: 진행 중인 경매의 낙찰·유찰·수동 배치를 되돌리고 팀장·시작
-                포인트 설정으로 돌아가요. 지금 설정은 남아 있어 고친 뒤 다시 시작하면 돼요.
+                <strong>팀장 다시 정하기</strong>를 누르면 진행 중인 경매의 낙찰·유찰·수동 배치를 되돌리고
+                팀장·시작 포인트 설정으로 돌아가요. 지금 설정은 남아 있어 고친 뒤 다시 시작하면 돼요.
             </li>
         </ul>
         <p>
@@ -174,12 +240,20 @@
             끝내도 기록된 세트와 점수는 전적에 남고, 승자는 정하지 않아요. 잘못 끝냈다면
             <strong>진행 중으로 되돌리기</strong>로 다시 열 수 있어요.
         </p>
+        <h3>마지막 세트 정정</h3>
         <p>
-            마지막 세트의 결과를 고치려면 경기 화면에서 <strong>마지막 세트 취소</strong>를 사용해요. 이후
-            경기나 점수 변경 때문에 취소할 수 없다면 이유가 표시돼요. 취소한 기록은 남고, 올바른 결과의 새
-            ROFL 파일을 등록하면 같은 세트 번호로 기록돼요. 같은 파일을 복구할 때는 기존에 기록한 블루 팀을
-            유지해야 해요.
+            서버 관리자는 경기 화면에서 <strong>마지막 세트 취소</strong>를 눌러 결과와 MMR 반영을 취소할 수
+            있어요. 이후 경기나 점수 변경 때문에 취소할 수 없다면 이유가 표시돼요. 취소한 기록은 남고, 올바른
+            결과의 새 ROFL 파일을 등록하면 같은 세트 번호로 기록돼요. 같은 파일을 복구할 때는 기존에 기록한
+            블루 팀을 유지해야 해요.
         </p>
+        <DocExample
+            title="세트 취소 전 확인창"
+            alt="마지막 세트 취소 창에서 확인을 누르면 해당 세트의 결과와 MMR 반영이 취소돼요."
+            still={cancel}
+            width={576}
+            height={186}
+        />
     </DocSection>
     <DocSection id="faq" title={titles.faq}>
         <div class="mt-3">

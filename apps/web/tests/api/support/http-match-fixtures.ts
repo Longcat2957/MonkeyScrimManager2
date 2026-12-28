@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parse } from 'devalue';
-import type { TestContext } from 'node:test';
+import type { FixtureScope } from './database.ts';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../../src/lib/server/db/schema.ts';
 import { MMR_POSITIONS } from '../../../src/lib/server/mmr/rules.ts';
@@ -14,9 +14,9 @@ import {
 import { replayBytes, replayPlayer } from './match-fixtures.ts';
 
 export async function createHttpMatchResultFixture(
-    t: TestContext,
+    t: FixtureScope,
     overrides: UpstreamRule[] = [],
-    options: HttpFixtureOptions = {}
+    options: HttpFixtureOptions & { gameNames?: string[] } = {}
 ) {
     const userIds = [
         HTTP_IDS.member,
@@ -25,13 +25,13 @@ export async function createHttpMatchResultFixture(
     const identities = userIds.map((userId, index) => ({
         userId,
         puuid: 'fixture-http-replay-' + index,
-        gameName: 'ReplayPlayer' + index,
+        gameName: options.gameNames?.[index] ?? 'ReplayPlayer' + index,
         tagLine: 'KR1'
     }));
     const upstreams: UpstreamRule[] = identities.flatMap((person) => [
         {
             method: 'GET',
-            url: `https://asia.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${person.gameName}/${person.tagLine}`,
+            url: `https://asia.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(person.gameName)}/${person.tagLine}`,
             body: { puuid: person.puuid, gameName: person.gameName, tagLine: person.tagLine }
         },
         {

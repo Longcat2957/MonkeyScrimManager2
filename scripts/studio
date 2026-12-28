@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../apps/web"
+export MSM2_ALLOW_TEST_HTTP=1
+unset DATABASE_URL DISCORD_CLIENT_ID DISCORD_CLIENT_SECRET DISCORD_REDIRECT_URI DISCORD_BOT_TOKEN RIOT_API_KEY BOT_INTERNAL_TOKEN BOT_STATUS_URL
+exec node --experimental-strip-types --import ./tests/api/support/network-guard.mjs ./tests/studio/cli.ts "$@"

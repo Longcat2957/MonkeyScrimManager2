@@ -244,6 +244,13 @@
         line-height: 1.8;
         color: var(--color-ink-2);
     }
+    /* PC 화면 예시는 목차 옆 공간을 쓰고 문단의 줄 길이는 유지한다. */
+    .doc:has(figure) {
+        max-width: none;
+    }
+    .doc:has(figure) > section > :not(figure) {
+        max-width: 42rem;
+    }
     .doc :is(h2, h3, strong) {
         color: var(--color-ink);
     }

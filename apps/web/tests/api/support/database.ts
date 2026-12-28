@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { TestContext } from 'node:test';
 import { getTableName, sql, type Table } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool } from 'pg';
 import * as schema from '../../../src/lib/server/db/schema.ts';
 import type { Database } from '../../../src/lib/server/db/types.ts';
+
+// 테스트와 Studio 모두 준비 도중 실패하더라도 생성한 스키마를 정리한다.
+export type FixtureScope = { after(cleanup: () => Promise<void>): void };
 
 export interface TestDatabase {
     db: Database;
@@ -64,7 +66,7 @@ export function testDatabaseUrl(): string {
 
 /** 각 시나리오는 실제 커밋을 사용한다. 테스트 바깥 트랜잭션으로 서비스의 커밋을 대체하지 않는다. */
 export async function createTestDatabase(
-    t: TestContext,
+    t: FixtureScope,
     options: { maxConnections?: number; beforeClose?: () => Promise<void> } = {}
 ): Promise<TestDatabase> {
     const base = testDatabaseUrl();
