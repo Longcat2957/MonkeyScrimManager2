@@ -4,6 +4,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import PositionIcon from '#lib/components/common/PositionIcon.svelte';
     import StatusTag from '#lib/components/common/StatusTag.svelte';
+    import PositionChips from '#lib/components/scrims/PositionChips.svelte';
     import { DragState } from '#lib/components/teams/drag.svelte.ts';
     import { POSITIONS } from '#lib/features/labels.ts';
     import type { LolPosition } from '#lib/features/guild/types.ts';
@@ -140,7 +141,12 @@
 )}
     {#if player}<PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="xs" />{/if}
     <span class="flex min-w-0 flex-1 flex-col">
-        <span class="font-medium wrap-anywhere">{player?.displayName ?? empty}</span>
+        <span class="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium wrap-anywhere">
+            {player?.displayName ?? empty}
+            {#if player?.preferredPositions.length}
+                <PositionChips positions={player.preferredPositions} compact />
+            {/if}
+        </span>
         {#if player?.riotId}<span class="text-xs wrap-anywhere text-muted">{player.riotId}</span>{/if}
     </span>
 {/snippet}
@@ -294,6 +300,9 @@
                             >
                                 <PlayerFace name={player.displayName} imageUrl={player.iconUrl} size="xs" />
                                 <span class="min-w-0 wrap-anywhere">{player.displayName}</span>
+                                {#if player.preferredPositions.length}
+                                    <PositionChips positions={player.preferredPositions} compact />
+                                {/if}
                             </button>
                         {:else}<span class="text-xs text-muted">여기에 놓아 배치 해제</span>{/each}
                     </div>

@@ -19,6 +19,9 @@
     const choosingMethod = $derived(
         Boolean(data.can.manage && ['recruit', 'preparing'].includes(data.scrim.status))
     );
+    const rosterFirst = $derived(
+        data.can.manage && !(data.scrim.status === 'preparing' && !data.scrim.formationMethod)
+    );
 </script>
 
 <svelte:head>
@@ -58,6 +61,16 @@
     <ScrimNotifications notifications={data.notifications} />
 {/if}
 
+{#snippet roster()}
+    <ParticipantBoard
+        guildId={page.params.guildId!}
+        participants={data.participants}
+        counts={data.counts}
+        manager={data.can.manage}
+        canSelect={data.can.select}
+    />
+{/snippet}
+
 <div
     data-scrim-board
     class={[
@@ -65,6 +78,7 @@
         (choosingMethod || showRegistration) && 'xl:grid-cols-[minmax(0,1fr)_21rem]'
     ]}
 >
+    {#if rosterFirst}{@render roster()}{/if}
     {#if choosingMethod || showRegistration}
         <aside
             class="grid min-w-0 gap-3 sm:grid-cols-2 xl:col-start-2 xl:row-start-1 xl:grid-cols-1"
@@ -86,11 +100,5 @@
             {/if}
         </aside>
     {/if}
-    <ParticipantBoard
-        guildId={page.params.guildId!}
-        participants={data.participants}
-        counts={data.counts}
-        manager={data.can.manage}
-        canSelect={data.can.select}
-    />
+    {#if !rosterFirst}{@render roster()}{/if}
 </div>

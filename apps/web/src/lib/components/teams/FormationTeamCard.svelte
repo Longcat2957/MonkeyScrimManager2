@@ -24,24 +24,13 @@
         selectedId: string | null;
         interactive: boolean;
         drag: DragState;
-        details: boolean;
         onselect: (participantId: string) => void;
         onplace: (slot: SlotKey) => void;
         onremove: (participantId: string) => void;
     };
 
-    let {
-        team,
-        players,
-        assignments,
-        selectedId,
-        interactive,
-        drag,
-        details,
-        onselect,
-        onplace,
-        onremove
-    }: Props = $props();
+    let { team, players, assignments, selectedId, interactive, drag, onselect, onplace, onremove }: Props =
+        $props();
 
     const laneText = (key: string) => POSITIONS.find((position) => position.key === key)?.text ?? key;
     const playerOf = (id: string | null) =>
@@ -52,18 +41,16 @@
 
 <!-- 팀 한 열: 머리 + 포지션 다섯 자리. 작업판 안에서 다른 열과 1px 경계로 붙는다. -->
 <section aria-labelledby={`team-${team.id}`} class="metal-edge flex min-w-0 flex-col bg-surface">
-    <header class="flex h-13 items-center border-b border-line bg-surface-2 px-3">
-        <div class="flex min-w-0 flex-col">
-            <h3 id={`team-${team.id}`} class="truncate text-base leading-5 font-bold tracking-tight">
-                {team.name}
-            </h3>
-            {#if details}
-                <span class="text-xs text-muted"
-                    >평균 <strong class="font-semibold text-ink-2 tabular-nums">{formatMmr(average)}</strong
-                    ></span
-                >
-            {/if}
-        </div>
+    <header class="flex h-13 items-center justify-between gap-2 border-b border-line bg-surface-2 px-3">
+        <h3
+            id={`team-${team.id}`}
+            class="line-clamp-2 min-w-0 text-base leading-5 font-bold tracking-tight wrap-anywhere"
+        >
+            {team.name}
+        </h3>
+        <span class="shrink-0 text-xs text-muted">
+            평균 MMR <strong class="font-semibold text-ink-2 tabular-nums">{formatMmr(average)}</strong>
+        </span>
     </header>
 
     <ol class="formation-lanes">

@@ -14,19 +14,24 @@
         lineup,
         guildId,
         durationSec,
-        maxDamage,
         ondetail
     }: {
         sides: GameSide[];
         lineup: MatchOperationContext['lineup'];
         guildId: string;
         durationSec: number | null;
-        maxDamage: number;
         ondetail: (player: GamePlayer) => void;
     } = $props();
 
     // 시리즈 점수판과 같은 방향을 유지하도록 A팀을 항상 왼쪽에 둔다. 세트의 실제 진영은 칩과 배경색으로 표시한다.
     const teams = $derived([...sides].sort((x, y) => x.slot.localeCompare(y.slot)));
+    const maxDamage = $derived.by(() => {
+        let max = 0;
+        for (const side of sides) {
+            for (const player of side.players) max = Math.max(max, player.damage ?? 0);
+        }
+        return max;
+    });
     // 실출전자 키와 확정 라인업이 일치할 때만 포지션을 맞춘다. 나머지는 각 진영의 기록 순서대로 짝짓는다.
     const roles = $derived(
         new Map(
@@ -142,7 +147,9 @@
                     {/each}
                 </ul>
             {/if}
-            <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2 tabular-nums">
+            <div
+                class="mt-2 grid grid-cols-2 items-center gap-x-3 gap-y-1 text-xs text-ink-2 tabular-nums @min-[30rem]/side:grid-cols-[1fr_1fr_1.5fr_1fr]"
+            >
                 <span
                     >CS {player.cs ?? '-'}
                     <span class="text-muted">({perMinute(player.cs, durationSec)}/분)</span></span
@@ -151,12 +158,10 @@
                     >시야 {player.visionScore ?? '-'} · {player.wardsPlaced ?? '-'} / {player.wardsKilled ??
                         '-'}</span
                 >
-                <span class="flex items-center gap-1.5">
-                    딜량 {formatThousands(player.damage)} · 받은 피해 {formatThousands(player.damageTaken)}
+                <span class="grid grid-cols-[min(4.5rem,65%)_1fr] items-center gap-1.5">
+                    <span>딜량 {formatThousands(player.damage)}</span>
                     {#if maxDamage > 0 && player.damage !== null}
-                        <span
-                            aria-hidden="true"
-                            class="h-1.5 w-16 overflow-hidden rounded-full bg-surface-hover"
+                        <span aria-hidden="true" class="h-1.5 overflow-hidden rounded-full bg-surface-hover"
                             ><span
                                 class={[
                                     'block h-full rounded-full',
@@ -167,6 +172,7 @@
                         >
                     {/if}
                 </span>
+                <span>받은 피해 {formatThousands(player.damageTaken)}</span>
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span class="flex flex-wrap items-center gap-1.5">

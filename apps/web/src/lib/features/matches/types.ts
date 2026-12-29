@@ -23,6 +23,7 @@ export type MatchOperationContext = {
             iconUrl: string | null;
             riotId: string | null;
             position: LolPosition | null;
+            preferredPositions: LolPosition[];
         }[];
     }[];
     can: {

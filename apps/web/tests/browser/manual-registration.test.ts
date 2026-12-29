@@ -1,9 +1,98 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
+import type { Locator } from 'playwright';
 import * as schema from '../../src/lib/server/db/schema.ts';
 import { HTTP_IDS } from '../api/support/http.ts';
 import { createBrowserFixture } from './support/browser.ts';
+
+test('주 포지션을 바꾸거나 해제하면 남아 있는 희망 순서로 신청을 저장한다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.member });
+    const [scrim] = await f.db
+        .insert(schema.scrims)
+        .values({
+            guildId: HTTP_IDS.guild,
+            mmrSeasonId: f.season.id,
+            title: '주 포지션 수정'
+        })
+        .returning();
+    const { page } = f;
+    await page.goto(`${f.url}/g/${HTTP_IDS.guild}/scrims/${scrim!.id}`, { waitUntil: 'networkidle' });
+    const mine = page.getByRole('region', { name: '내 신청' });
+    const edit = mine.getByRole('button', { name: '수정', exact: true });
+    const signUp = async (account: string, position: Locator) => {
+        const submit = mine.getByRole('button', { name: '신청하기' });
+        const riotId = mine.getByText(account, { exact: true });
+        await submit.waitFor();
+        await riotId.waitFor();
+        await position.waitFor();
+        await submit.click();
+        await edit.waitFor();
+        assert.ok(await riotId.isVisible());
+        assert.ok(await position.isVisible());
+    };
+    await signUp('계정 없이 참가', mine.getByText('포지션 무관', { exact: true }));
+    await edit.click();
+    const dialog = page.getByRole('dialog', { name: '신청 수정' });
+    const primary = dialog.getByRole('combobox', { name: '주 포지션' });
+    const toggle = (name: string) => dialog.getByRole('checkbox', { name, exact: true }).click();
+    const height = (await dialog.boundingBox())!.height;
+    const check = async (label: string, disabled: boolean) => {
+        assert.equal(await primary.isDisabled(), disabled);
+        assert.equal(await primary.locator('option:checked').innerText(), label);
+        assert.equal((await dialog.boundingBox())!.height, height);
+    };
+    await check('포지션 무관', true);
+    for (const name of ['탑', '정글', '원딜', '서폿']) await toggle(name);
+    await check('미드', true);
+    await toggle('미드');
+    await check('희망 포지션을 먼저 골라 주세요', true);
+    const save = dialog.getByRole('button', { name: '저장' });
+    await save.click();
+    const error = dialog.getByRole('alert');
+    assert.equal(await error.innerText(), '희망 포지션을 하나 이상 골라 주세요');
+    await dialog.getByRole('checkbox', { name: '미드', exact: true }).press('Space');
+    await error.waitFor({ state: 'hidden' });
+    await check('미드', true);
+    await toggle('탑');
+    await check('미드', false);
+    assert.equal(await primary.locator('option').count(), 2);
+    await primary.selectOption('top');
+    await check('탑', false);
+    await toggle('서폿');
+    await toggle('탑');
+    await check('미드', false);
+    await primary.selectOption('support');
+    await save.click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    const support = mine.getByTitle('주 포지션: 서폿');
+    await support.waitFor();
+    const saved = await f.db
+        .select()
+        .from(schema.scrimParticipantPreferences)
+        .orderBy(schema.scrimParticipantPreferences.priority);
+    assert.deepEqual(
+        saved.map((row) => row.position),
+        ['support', 'mid']
+    );
+
+    const [account] = await f.db
+        .insert(schema.riotAccounts)
+        .values({ puuid: 'fixture-HttpPlayer', gameName: 'HttpPlayer', tagLine: 'KR1' })
+        .returning();
+    await f.db.insert(schema.guildRiotAccounts).values({
+        guildId: HTTP_IDS.guild,
+        userId: HTTP_IDS.member,
+        riotAccountId: account!.id,
+        isPrimary: true
+    });
+    await mine.getByRole('button', { name: '신청 철회' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '확인', exact: true }).click();
+    await signUp('HttpPlayer#KR1', support);
+    await mine.getByTitle('미드').waitFor();
+    assert.deepEqual(f.errors, []);
+});
 
 for (const width of [1440, 390]) {
     test(
@@ -99,7 +188,15 @@ for (const width of [1440, 390]) {
             });
 
             const path = `/g/${HTTP_IDS.guild}/scrims/${scrim!.id}`;
-            await page.goto(f.url + path);
+            await page.goto(f.url + path, { waitUntil: 'networkidle' });
+            const close = page.getByRole('button', { name: '모집 마감', exact: true });
+            const closeRect = () =>
+                close.evaluate((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return [rect.left + scrollX, rect.top + scrollY, rect.width];
+                });
+            assert.equal(await close.isDisabled(), true);
+            const beforeFull = await closeRect();
             await page.getByRole('button', { name: '참가자 추가', exact: true }).click();
             const dialog = page.getByRole('dialog', { name: '참가자 추가', exact: true });
             const member = dialog.getByRole('checkbox', { name: 'B선수01', exact: true });
@@ -165,6 +262,10 @@ for (const width of [1440, 390]) {
             assert.equal(stored.filter((row) => row.status === 'standby').length, 2);
             assert.ok(stored.every((row) => row.actor === HTTP_IDS.manager));
             await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+
+            await page.getByText('선발 정원 충족', { exact: true }).waitFor();
+            assert.equal(await close.isEnabled(), true);
+            if (width === 390) assert.deepEqual(await closeRect(), beforeFull);
 
             const [second] = await f.db
                 .insert(schema.scrims)

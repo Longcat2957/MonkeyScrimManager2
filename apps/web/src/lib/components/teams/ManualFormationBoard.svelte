@@ -3,6 +3,7 @@
     import Button from '#lib/components/common/Button.svelte';
     import Spinner from '#lib/components/common/Spinner.svelte';
     import StatusTag from '#lib/components/common/StatusTag.svelte';
+    import PositionChips from '#lib/components/scrims/PositionChips.svelte';
     import { toast } from '#lib/ui/toast.ts';
     import BracketFormatControl from '#lib/components/bracket/BracketFormatControl.svelte';
     import type { BestOf } from '#lib/features/scrims/bracket.ts';
@@ -59,9 +60,8 @@
     const current = $derived(optimistic ?? assignments);
     const unassigned = $derived(players.filter((player) => !current[player.participantId]));
     const placed = $derived(players.length - unassigned.length);
-    const selectedName = $derived(
-        players.find((player) => player.participantId === selectedId)?.displayName ?? ''
-    );
+    const showPool = $derived(!confirmed && (editable || unassigned.length > 0));
+    const selected = $derived(players.find((player) => player.participantId === selectedId));
     const confirmBlocked = $derived(unassigned.length ? '모든 참가자를 배치해야 확정할 수 있어요' : null);
 
     function select(participantId: string) {
@@ -144,8 +144,23 @@
             await run('confirm');
     }
 
+    async function cancelSelection() {
+        const source = board?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+        selectedId = null;
+        await tick();
+        source?.focus();
+    }
+
     function onkeydown(event: KeyboardEvent) {
-        if (event.key === 'Escape' && selectedId) selectedId = null;
+        if (
+            event.key === 'Escape' &&
+            selectedId &&
+            !drag.id &&
+            !busy &&
+            !document.querySelector('dialog[open]')
+        ) {
+            void cancelSelection();
+        }
     }
 </script>
 
@@ -159,56 +174,59 @@
     bind:this={board}
     aria-labelledby="manual-formation"
     aria-busy={pending > 0 || busy}
-    class="panel manual-board w-full min-w-0 overflow-clip"
+    class="panel manual-board @container w-full min-w-0 overflow-clip"
     style:--selection-height={`${selectedId ? selectionHeight : 0}px`}
 >
     <!-- 도구 줄 -->
-    <header class="panel-bar">
-        <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <div class="flex items-center gap-2">
-                <h2 id="manual-formation" class="text-lg leading-6 font-bold tracking-tight">수동 편성</h2>
-                {#if confirmed}
-                    <StatusTag text="확정" state="success" />
-                {:else if !editable}
-                    <StatusTag text="편성 중" state="info" />
-                {/if}
-                {#if pending > 0 || busy}
-                    <Spinner />
-                {/if}
-            </div>
-            <p class="text-xs font-medium text-muted tabular-nums">
-                <strong class="text-ink">{placed}</strong>/{players.length} 배치
-            </p>
-        </div>
-        <!-- 시너지·라인 상대 전적 레일을 펼친다. -->
-        <Button
-            variant={details ? 'secondary' : 'quiet'}
-            class="px-3 text-ui"
-            aria-expanded={details}
-            onclick={() => (details = !details)}
-        >
-            {details ? '상세 닫기' : '상세'}
-        </Button>
-    </header>
-
-    {#if editable && selectedId}
+    {#if editable && selected}
         <!-- 선택한 참가자와 배치 안내는 스크롤 중에도 유지한다. -->
-        <p
+        <header
             bind:clientHeight={selectionHeight}
-            class="sticky top-(--app-header-height) z-20 flex min-h-9 items-center gap-2 border-b border-nexus bg-selected px-4 py-1.5 text-ui"
-            aria-live="polite"
+            class="panel-bar sticky top-(--app-header-height) z-20 flex-nowrap gap-2 border-nexus bg-selected text-ui"
         >
-            <span class="min-w-0 flex-1">
-                <span class="flex min-w-0 items-baseline gap-1">
-                    <strong class="truncate">{selectedName}</strong>
+            <h2 id="manual-formation" class="sr-only">수동 편성</h2>
+            <p class="min-w-0 flex-1 leading-4" aria-live="polite">
+                <span class="flex items-center gap-2">
+                    <strong class="truncate">{selected.displayName}</strong>
                     <span class="shrink-0 text-xs font-semibold text-nexus">선택됨</span>
+                    <span class="inline-flex shrink-0">
+                        <PositionChips positions={selected.positions} compact />
+                    </span>
                 </span>
-                <span class="text-xs text-ink-2">놓을 자리를 누르거나 끌어 놓으세요</span>
-            </span>
-            <Button variant="quiet" class="shrink-0 px-2 text-ui" onclick={() => (selectedId = null)}
-                >선택 취소</Button
+                <span class="text-xs text-ink-2">놓을 자리를 고르세요</span>
+            </p>
+            <Button variant="quiet" class="shrink-0 px-2 text-ui" onclick={cancelSelection}>선택 취소</Button>
+        </header>
+    {:else}
+        <header class="panel-bar">
+            <div class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                <div class="flex items-center gap-2">
+                    <h2 id="manual-formation" class="text-lg leading-6 font-bold tracking-tight">
+                        수동 편성
+                    </h2>
+                    {#if confirmed}
+                        <StatusTag text="확정" state="success" />
+                    {:else if !editable}
+                        <StatusTag text="편성 중" state="info" />
+                    {/if}
+                    {#if pending > 0 || busy}
+                        <Spinner />
+                    {/if}
+                </div>
+                <p class="text-xs font-medium text-muted tabular-nums">
+                    <strong class="text-ink">{placed}</strong>/{players.length} 배치
+                </p>
+            </div>
+            <!-- 시너지·라인 상대 전적 레일을 펼친다. -->
+            <Button
+                variant={details ? 'secondary' : 'quiet'}
+                class="px-3 text-ui"
+                aria-expanded={details}
+                onclick={() => (details = !details)}
             >
-        </p>
+                {details ? '상세 닫기' : '상세'}
+            </Button>
+        </header>
     {/if}
 
     {#snippet teamColumn(team: FormationTeam)}
@@ -219,63 +237,92 @@
             {selectedId}
             interactive={editable && !busy}
             {drag}
-            {details}
             onselect={select}
             onplace={(slot) => selectedId && move(selectedId, slot)}
             onremove={(id) => move(id, null)}
         />
     {/snippet}
 
-    {#if !confirmed && (unassigned.length > 0 || (editable && drag.id))}
-        <FormationPool
-            players={unassigned}
-            {selectedId}
-            interactive={editable && !busy}
-            {drag}
-            onselect={select}
-        />
-    {/if}
+    <div
+        class={[
+            'grid min-w-0 grid-cols-1',
+            showPool &&
+                (details
+                    ? '@min-[74rem]:grid-cols-[22.5rem_minmax(0,1fr)]'
+                    : '@min-[60rem]:grid-cols-[22.5rem_minmax(0,1fr)]')
+        ]}
+    >
+        {#if showPool}
+            <div
+                class={[
+                    'min-w-0',
+                    !unassigned.length &&
+                        !drag.id &&
+                        (details ? 'hidden @min-[74rem]:block' : 'hidden @min-[60rem]:block')
+                ]}
+            >
+                <FormationPool
+                    players={unassigned}
+                    {selectedId}
+                    interactive={editable && !busy}
+                    {drag}
+                    onselect={select}
+                />
+            </div>
+        {/if}
 
-    <!-- 좁은 화면은 참가자를 먼저 고른 뒤 세로로 이어지는 팀 자리에 배치한다. -->
-    <div class="relative bg-line">
-        {#if details && desktop.current && teams.length === 2}
-            <div class="grid grid-cols-[7rem_minmax(0,1fr)_5rem_minmax(0,1fr)_7rem] gap-px pt-px">
-                <FormationSynergyRail team={teams[0]!} {players} assignments={current} {pairs} />
-                {@render teamColumn(teams[0]!)}
-                <FormationHeadToHead teams={[teams[0]!, teams[1]!]} {players} assignments={current} {pairs} />
-                {@render teamColumn(teams[1]!)}
-                <FormationSynergyRail team={teams[1]!} {players} assignments={current} {pairs} />
-            </div>
-        {:else if details && desktop.current}
-            <div class="grid grid-cols-[7rem_minmax(0,1fr)_7rem_minmax(0,1fr)] gap-px pt-px">
-                {#each teams as team (team.id)}
-                    <FormationSynergyRail {team} {players} assignments={current} {pairs} />
-                    {@render teamColumn(team)}
-                {/each}
-            </div>
-        {:else}
-            <div class="grid gap-px pt-px sm:grid-cols-2">
-                {#each teams as team (team.id)}
-                    <div class="min-w-0 bg-surface">
-                        {@render teamColumn(team)}
-                        {#if details}
-                            <FormationSynergyRail {team} {players} assignments={current} {pairs} compact />
-                        {/if}
-                    </div>
-                {/each}
-            </div>
-            {#if details && teams.length === 2}
-                <div class="pt-px">
+        <!-- 좁은 화면은 참가자를 먼저 고른 뒤 세로로 이어지는 팀 자리에 배치한다. -->
+        <div class="relative min-w-0 bg-line">
+            {#if details && desktop.current && teams.length === 2}
+                <div class="grid grid-cols-[7rem_minmax(0,1fr)_5rem_minmax(0,1fr)_7rem] gap-px pt-px">
+                    <FormationSynergyRail team={teams[0]!} {players} assignments={current} {pairs} />
+                    {@render teamColumn(teams[0]!)}
                     <FormationHeadToHead
                         teams={[teams[0]!, teams[1]!]}
                         {players}
                         assignments={current}
                         {pairs}
-                        compact
                     />
+                    {@render teamColumn(teams[1]!)}
+                    <FormationSynergyRail team={teams[1]!} {players} assignments={current} {pairs} />
                 </div>
+            {:else if details && desktop.current}
+                <div class="grid grid-cols-[7rem_minmax(0,1fr)_7rem_minmax(0,1fr)] gap-px pt-px">
+                    {#each teams as team (team.id)}
+                        <FormationSynergyRail {team} {players} assignments={current} {pairs} />
+                        {@render teamColumn(team)}
+                    {/each}
+                </div>
+            {:else}
+                <div class="grid gap-px pt-px sm:grid-cols-2">
+                    {#each teams as team (team.id)}
+                        <div class="min-w-0 bg-surface">
+                            {@render teamColumn(team)}
+                            {#if details}
+                                <FormationSynergyRail
+                                    {team}
+                                    {players}
+                                    assignments={current}
+                                    {pairs}
+                                    compact
+                                />
+                            {/if}
+                        </div>
+                    {/each}
+                </div>
+                {#if details && teams.length === 2}
+                    <div class="pt-px">
+                        <FormationHeadToHead
+                            teams={[teams[0]!, teams[1]!]}
+                            {players}
+                            assignments={current}
+                            {pairs}
+                            compact
+                        />
+                    </div>
+                {/if}
             {/if}
-        {/if}
+        </div>
     </div>
     {#if editable}
         <footer class="border-t border-line">

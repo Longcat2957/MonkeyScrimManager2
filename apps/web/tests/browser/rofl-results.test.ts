@@ -22,6 +22,7 @@ async function prepareUpload(page: Page, file: File, plannedFirst = false) {
     await firstTeam.waitFor();
     assert.equal(await firstTeam.isChecked(), plannedFirst);
     assert.equal(await secondTeam.isChecked(), false);
+    assert.equal(await dialog.getByRole('checkbox').count(), 0);
     assert.equal(await review.isDisabled(), true);
     assert.equal(await dialog.locator('input[type=file]').getAttribute('multiple'), null);
     await dialog.locator('input[type="file"]').setInputFiles({
@@ -233,8 +234,7 @@ for (const width of [1440, 390]) {
                 true
             );
             await draft.getByRole('radio', { name: '1팀', exact: true }).check();
-            await draft.getByRole('checkbox', { checked: false }).waitFor();
-            await draft.getByRole('checkbox').press('Space');
+            assert.equal(await draft.getByRole('checkbox').count(), 0);
             const selectedFile = fixture.file();
             await draft.locator('input[type="file"]').setInputFiles({
                 name: selectedFile.name,

@@ -76,7 +76,6 @@
 
     function addFiles(selected: File[]) {
         selectionError = '';
-        if (!files.length) firstSide.confirmed = false;
         const room = Math.max(0, max - files.length);
         if (selected.length > room) selectionError = `파일은 ${max}개까지 선택할 수 있어요`;
         const accepted = selected.slice(0, room);
@@ -186,11 +185,7 @@
         files = files.filter((file) => file.id !== item.id);
         // 삭제 뒤 세트 번호가 당겨지는 파일은 바뀐 순서로 진영을 다시 확인한다.
         for (const file of files.slice(index)) file.side.confirmed = false;
-        if (index === 0)
-            firstSide = files[0]?.side ?? {
-                slot: uploadContext?.plannedBlueTeamSlot ?? '',
-                confirmed: false
-            };
+        if (!files.length) firstSide = { slot: uploadContext?.plannedBlueTeamSlot ?? '', confirmed: false };
         selectionError = '';
     }
 
@@ -208,8 +203,12 @@
     }
 </script>
 
-{#snippet sides(side: SideChoice, index: number, locked: boolean)}
-    <fieldset disabled={Boolean(busy) || refreshRequired || locked || completed} class="grid min-w-0 gap-2">
+{#snippet sides(item?: UploadFile, index = 0)}
+    {@const side = item?.side ?? firstSide}
+    <fieldset
+        disabled={Boolean(busy) || refreshRequired || item?.status === 'success' || completed}
+        class="grid w-full min-w-0 gap-2"
+    >
         <RadioGroup
             legend={index === 0
                 ? '이 세트의 블루 팀'
@@ -224,7 +223,7 @@
             }
             {options}
         />
-        {#if side.slot && uploadContext}
+        {#if item && side.slot && uploadContext}
             <div class="rounded-(--radius-form) border border-line bg-surface-2 px-3 py-2">
                 <CheckboxField
                     label={`블루 ${side.slot === 'a' ? uploadContext.teamA : uploadContext.teamB} · 레드 ${side.slot === 'a' ? uploadContext.teamB : uploadContext.teamA}이 실제 진영과 맞아요`}
@@ -342,16 +341,7 @@
                 {uploadContext.scrimTitle} · {uploadContext.teamA} vs {uploadContext.teamB}
             </h3>
             <p class="text-ui font-semibold">{uploadContext.expectedGameNumber}세트 결과</p>
-            {@render sides(firstSide, 0, files[0]?.status === 'success')}
-        {/if}
-
-        {#if !preview}
-            <div
-                class={[
-                    'flex flex-wrap items-center gap-x-3 gap-y-1.5',
-                    uploadContext && 'border-t border-line pt-3'
-                ]}
-            >
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <Button
                     variant="secondary"
                     disabled={Boolean(busy) || refreshRequired || completed || files.length >= max}
@@ -375,14 +365,14 @@
                 />
             </div>
 
+            {#if selectionError}<p role="alert" class="text-sm text-error">{selectionError}</p>{/if}
             {#if files.length}
                 <ul class="divide-y divide-line border-y border-line">
                     {#each files as item, index (item.id)}
                         <li class="flex flex-wrap items-center justify-between gap-2 py-2 text-ui">
                             <span class="flex min-w-0 flex-col">
                                 <span class="font-semibold wrap-anywhere"
-                                    >{#if max > 1 && uploadContext}{uploadContext.expectedGameNumber +
-                                            index}세트 ·
+                                    >{#if max > 1}{uploadContext.expectedGameNumber + index}세트 ·
                                     {/if}{item.file.name}</span
                                 >
                                 <span
@@ -414,17 +404,13 @@
                                     ><span class="sr-only">{item.file.name} </span>선택 해제</Button
                                 >
                             {/if}
-                            {#if index > 0}
-                                <div class="w-full">
-                                    {@render sides(item.side, index, item.status === 'success')}
-                                </div>
-                            {/if}
+                            {@render sides(item, index)}
                         </li>
                     {/each}
                 </ul>
+            {:else}
+                {@render sides()}
             {/if}
-
-            {#if selectionError}<p role="alert" class="text-sm text-error">{selectionError}</p>{/if}
             {#if refreshRequired}<p role="alert" class="text-sm">
                     닫으면 현재 경기 상태를 다시 확인해요.
                 </p>{/if}

@@ -15,7 +15,7 @@
     import StatusTag from '#lib/components/common/StatusTag.svelte';
     import DuoList from '#lib/components/players/DuoList.svelte';
     import RadarChart from '#lib/components/players/RadarChart.svelte';
-    import { percent, integer, withUnit } from '#lib/features/players/format.ts';
+    import { decimal, percent, integer, withUnit } from '#lib/features/players/format.ts';
     import type { RankedMetric } from '#lib/features/players/stats.ts';
     import { formatShortDate, POSITIONS } from '#lib/features/labels.ts';
     import type { LolPosition } from '#lib/features/guild/types.ts';
@@ -57,16 +57,16 @@
         if (!s) return [];
         return [
             ['winRate', '승률', percent(s.wins / s.games), top('winRate')],
-            ['kda', 'KDA', integer(s.kda), top('kda')],
+            ['kda', 'KDA', decimal(s.kda), top('kda')],
             ['killParticipation', '킬 관여', percent(s.killParticipation), top('killParticipation')],
             ['winStreak', '최장 연승', withUnit(s.winStreak, '연승'), top('winStreak')],
             ['lossStreak', '최장 연패', withUnit(s.lossStreak, '연패'), null],
-            ['kills', '평균 킬', integer(s.kills), top('kills')],
-            ['deaths', '평균 데스', integer(s.deaths), top('deaths')],
-            ['assists', '평균 어시스트', integer(s.assists), top('assists')],
+            ['kills', '평균 킬', decimal(s.kills), top('kills')],
+            ['deaths', '평균 데스', decimal(s.deaths), top('deaths')],
+            ['assists', '평균 어시스트', decimal(s.assists), top('assists')],
             ['maxKills', '최다 킬', withUnit(s.maxKills, '킬'), top('maxKills')],
             ['champions', '챔피언 폭', withUnit(s.champions, '개'), top('champions')],
-            ['csPerMin', '분당 CS', integer(s.csPerMin), top('csPerMin')],
+            ['csPerMin', '분당 CS', decimal(s.csPerMin), top('csPerMin')],
             ['goldPerMin', '분당 골드', integer(s.goldPerMin), top('goldPerMin')],
             ['damagePerMin', '분당 피해량', integer(s.damagePerMin), top('damagePerMin')],
             ['damageTakenPerMin', '분당 받은 피해', integer(s.damageTakenPerMin), top('damageTakenPerMin')],
@@ -211,17 +211,21 @@
                 <section aria-labelledby="mmr" class="min-w-0 border-t border-line pt-3">
                     <h2 id="mmr" class="mb-2 text-ui font-semibold">포지션별 MMR</h2>
                     {#if data.mmr.length}
-                        <dl class="flex flex-wrap gap-x-5 gap-y-2 @min-[57rem]:grid @min-[57rem]:gap-0">
+                        <dl class="grid grid-cols-5 gap-1 @min-[57rem]:grid-cols-1 @min-[57rem]:gap-0">
                             {#each data.mmr as row (row.position)}
                                 <div
-                                    class="flex flex-wrap items-baseline gap-x-2 py-1 @min-[57rem]:border-b @min-[57rem]:border-line @min-[57rem]:py-2"
+                                    class="flex min-w-0 flex-col items-center gap-1 py-1 @min-[57rem]:flex-row @min-[57rem]:items-baseline @min-[57rem]:gap-2 @min-[57rem]:border-b @min-[57rem]:border-line @min-[57rem]:py-2"
                                 >
-                                    <dt class="mr-auto flex items-center gap-1.5 text-ui">
+                                    <dt
+                                        class="flex items-center gap-1 text-ui @min-[57rem]:mr-auto @min-[57rem]:gap-1.5"
+                                    >
                                         <PositionIcon position={row.position} size="sm" />{laneText(
                                             row.position
                                         )}
                                     </dt>
-                                    <dd class="flex flex-wrap items-baseline gap-x-2 text-ui tabular-nums">
+                                    <dd
+                                        class="flex flex-col items-center gap-1 text-ui tabular-nums @min-[57rem]:flex-row @min-[57rem]:items-baseline @min-[57rem]:gap-2"
+                                    >
                                         <strong class={row.position === data.position ? 'text-nexus' : ''}
                                             >{integer(row.rating)}<span class="sr-only"> MMR</span></strong
                                         >
@@ -430,7 +434,7 @@
                                                 >{percent(record.wins / record.games)}</td
                                             >
                                             <td class="text-right text-ink-2 tabular-nums"
-                                                >{integer(record.kda)}</td
+                                                >{decimal(record.kda)}</td
                                             >
                                         </tr>
                                     {/each}

@@ -58,6 +58,15 @@ for (const width of [1440, 390])
                     status: 'selected' as const
                 }))
             );
+            await f.db.insert(schema.scrimParticipantPreferences).values([
+                { scrimParticipantId: participants[0]!.id, position: 'support', priority: 1 },
+                { scrimParticipantId: participants[0]!.id, position: 'mid', priority: 2 },
+                ...MMR_POSITIONS.map((position, index) => ({
+                    scrimParticipantId: participants[1]!.id,
+                    position,
+                    priority: index + 1
+                }))
+            ]);
             const path = `/g/${HTTP_IDS.guild}/scrims/${scrim!.id}`;
             const manager = await f.session(HTTP_IDS.manager);
             const navigation = async (current: string) => {
@@ -77,6 +86,10 @@ for (const width of [1440, 390])
                 if (width === 1440) {
                     const global = f.page.getByRole('navigation', { name: '서버 메뉴', exact: true });
                     await global.waitFor();
+                    assert.equal(
+                        await global.locator('[aria-current=page]').innerText(),
+                        current === '결과' ? '경기 기록' : '내전'
+                    );
                     assert.deepEqual(
                         (await global.getByRole('listitem').allTextContents()).map((label) => label.trim()),
                         ['서버 홈', '내전', '경기 기록', '통계', '관리']
@@ -93,15 +106,53 @@ for (const width of [1440, 390])
                 );
                 await dialog.getByRole('button', { name: '확인', exact: true }).press('Enter');
             };
-            await f.page.goto(f.url + path);
-            await f.page.waitForLoadState('networkidle');
+            await f.page.goto(f.url + path + '/bracket');
+            await navigation('대진·경기');
+            await f.page.goto(f.url + path, { waitUntil: 'networkidle' });
             await navigation('모집·참가자');
+            const stages = f.page.getByRole('navigation', { name: '내전 단계' });
+            await stages.locator('[aria-disabled=true]').getByText('편성 확정 후').waitFor();
+            await stages.locator('[aria-disabled=true]').getByText('종료 후').waitFor();
             await f.page.getByRole('columnheader', { name: '희망 포지션', exact: true }).waitFor();
             assert.equal(await f.page.locator('[aria-label="선발 희망 포지션 분포"]').count(), 0);
             await f.page.getByRole('button', { name: '모집 마감', exact: true }).press('Enter');
             await accept('모집 마감');
             await f.page.waitForURL(f.url + path + '/manual');
             await navigation('팀 편성');
+            await stages.getByText('편성 확정 후').waitFor();
+            const pool = f.page.getByRole('region', { name: '미배정 10명' });
+            await pool.waitFor();
+            assert.equal(await pool.getByRole('button').count(), 10);
+            assert.equal(
+                await pool.evaluate(
+                    (el) =>
+                        el.scrollHeight <= el.clientHeight &&
+                        el.querySelector('ul')!.scrollHeight <= el.querySelector('ul')!.clientHeight
+                ),
+                true
+            );
+            const firstSlot = f.page.getByRole('group', { name: /탑 자리$/ }).first();
+            const slotPosition = () =>
+                firstSlot.evaluate((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return [rect.left + scrollX, rect.top + scrollY];
+                });
+            // 단계 이동 애니메이션의 가로 이동은 선수 선택에 따른 자리 이동과 구분한다.
+            await f.page.locator('[data-scrim-board]').evaluate(async (board) => {
+                await document.fonts.ready;
+                await Promise.all(board.getAnimations().map((animation) => animation.finished));
+            });
+            const beforeSelection = await slotPosition();
+            const selection = f.page.getByRole('region', { name: '수동 편성' }).locator('header').first();
+            for (const name of [/주 포지션: 서폿/, /포지션 무관/]) {
+                const source = pool.getByRole('button', { name });
+                await source.press('Enter');
+                await firstSlot.getByRole('button', { name: /여기에 배치/ }).focus();
+                assert.deepEqual(await slotPosition(), beforeSelection);
+                await selection.getByText(name).waitFor({ state: 'attached' });
+                await f.page.keyboard.press('Escape');
+                assert.equal(await source.evaluate((node) => node === document.activeElement), true);
+            }
             const teams = await f.db
                 .select()
                 .from(schema.scrimTeams)
@@ -125,6 +176,13 @@ for (const width of [1440, 390])
                 );
             }
             await f.page.reload();
+            assert.equal(await f.page.getByText('모든 참가자를 배치했어요').isVisible(), width === 1440);
+            const placed = firstSlot.getByRole('button', { name: /편성 참가자 1 MMR/ });
+            await placed.press('Enter');
+            await selection.getByTitle('주 포지션: 서폿').waitFor();
+            await selection.getByTitle('미드', { exact: true }).waitFor();
+            await selection.getByRole('button', { name: '선택 취소' }).click();
+            assert.equal(await placed.evaluate((node) => node === document.activeElement), true);
             const format = f.page.getByRole('group', { name: '시리즈 경기 방식', exact: true });
             await format.getByRole('radio', { name: '3전 2선승', exact: true, checked: true }).waitFor();
             await format.getByRole('radio', { name: '5전 3선승', exact: true }).press('Space');
@@ -133,6 +191,10 @@ for (const width of [1440, 390])
             await confirmTeams.press('Enter');
             await accept('편성 확정');
             await f.page.waitForURL(f.url + path + '/bracket');
+            await navigation('대진·경기');
+            await stages.getByRole('link', { name: /모집·참가자/ }).click();
+            await stages.getByRole('link', { name: /대진·경기/ }).click();
+            await stages.getByText('종료 후').waitFor();
             const reopen = f.page.getByRole('button', { name: '수동 편성 다시 열기', exact: true });
             await reopen.press('Enter');
             await accept('수동 편성 다시 열기');
@@ -213,6 +275,7 @@ for (const width of [1440, 390])
             await f.page.goto(f.url + path + '/result');
             await f.page.waitForURL(`${f.url}/g/${HTTP_IDS.guild}/matches/${match!.id}`);
             await navigation('결과');
+            await stages.locator('[aria-disabled=true]').getByText('결과에서 확인').waitFor();
             assert.deepEqual(f.errors, []);
         }
     );
@@ -223,6 +286,11 @@ test(
     async (t) => {
         const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.manager });
         const a = await prepareHttpAuctionFixture(f);
+        await f.db
+            .insert(schema.scrimParticipantPreferences)
+            .values(
+                a.people.map(({ id }) => ({ scrimParticipantId: id, position: 'mid' as const, priority: 1 }))
+            );
         assertAction(await a.setup(), 200);
         assertAction(await a.action('start'), 200);
         for (let index = 0; index < 8; index++) {
@@ -336,8 +404,9 @@ test(
         const top = team.getByRole('group', { name: / 탑$/ });
         const jungle = team.getByRole('group', { name: / 정글$/ });
         const assigned = (row: typeof top) => row.locator('button[draggable="true"]');
+        assert.equal(await bench.getByTitle('주 포지션: 미드').count(), 5);
         await candidate.dragTo(top);
-        await assigned(top).waitFor();
+        await assigned(top).getByTitle('주 포지션: 미드').waitFor();
         await candidate.press('Enter');
         await jungle.getByRole('button', { name: '여기에 배치' }).press('Enter');
         await f.page.getByRole('button', { name: '진영 설정' }).click();
@@ -446,7 +515,7 @@ test('4팀 대진은 준결승 두 경기를 시작해도 전체 대진에 남�
                 items
                     .filter((el) => {
                         const bounds = el.getBoundingClientRect();
-                        const button = el.closest('button')!.getBoundingClientRect();
+                        const button = el.closest('button, a')!.getBoundingClientRect();
                         return (
                             !el.clientHeight ||
                             el.scrollWidth > el.clientWidth ||
@@ -481,6 +550,7 @@ test('4팀 대진은 준결승 두 경기를 시작해도 전체 대진에 남�
     const semi = f.page.getByRole('article', { name: '준결승 A', exact: true });
     await semi.getByRole('link', { name: /^준결승 A 경기 상세/ }).waitFor();
     await f.page.getByRole('link', { name: /^준결승 B 경기 상세/ }).waitFor();
+    await assertNamesVisible();
     assert.equal(new URL(f.page.url()).pathname, path);
     assert.equal(await f.page.getByRole('article', { name: '결승', exact: true }).isVisible(), true);
     assert.equal((await f.db.select().from(schema.matches)).length, 2);

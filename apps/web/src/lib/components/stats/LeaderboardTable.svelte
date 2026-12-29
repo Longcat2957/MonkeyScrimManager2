@@ -3,7 +3,7 @@
     import { resolve } from '$app/paths';
     import PageNav from '#lib/components/common/PageNav.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
-    import { percent, integer } from '#lib/features/players/format.ts';
+    import { decimal, percent, integer } from '#lib/features/players/format.ts';
     import type { StatsLeaderboardRow } from '#lib/features/stats/types.ts';
 
     let {
@@ -24,32 +24,40 @@
     const PODIUM = ['var(--color-medal-gold)', 'var(--color-medal-silver)', 'var(--color-medal-bronze)'];
     let current = $state(1);
     let previousContext = '';
+    let region: HTMLDivElement;
     const id = $props.id();
+
+    function changePage(next: number) {
+        current = next;
+        region.scrollTop = 0;
+    }
     // 같은 조건의 최신 행은 쪽을 유지하고 줄어든 마지막 쪽만 보정한다.
     $effect(() => {
         const key = contextKey;
         const last = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
         untrack(() => {
-            current = key === previousContext ? Math.min(current, last) : 1;
+            if (key !== previousContext) changePage(1);
+            else if (current > last) changePage(last);
             previousContext = key;
         });
     });
 </script>
 
 <p id={`${id}-hint`} class="px-3 py-2 text-xs text-muted @min-[50rem]/board:hidden">
-    표를 가로로 스크롤해 모든 지표를 확인하세요.
+    표 안에서 스크롤해 선수별 지표를 확인하세요.
 </p>
-<!-- svelte-ignore a11y_no_noninteractive_tabindex (가로 표의 스크롤 영역에 키보드 진입점을 제공한다.) -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (표의 스크롤 영역에 키보드 진입점을 제공한다.) -->
 <div
+    bind:this={region}
     role="region"
     aria-labelledby={id}
     aria-describedby={`${id}-hint`}
     tabindex="0"
-    class="relative overflow-x-auto [--name-width:9rem] scroll-ps-[calc(var(--name-width)+0.5rem)] scroll-pe-2 @min-[50rem]/board:[--name-width:13rem]"
+    class="relative scroll-pt-10 scroll-ps-[calc(var(--name-width)+0.5rem)] scroll-pe-2 overflow-auto [--name-width:9rem] @max-[20rem]/board:[--name-width:7.5rem] @max-[50rem]/board:max-h-[65svh] @min-[50rem]/board:[--name-width:13rem]"
 >
     <table class="data-table min-w-[44rem] [&_td]:whitespace-nowrap [&_thead_th]:whitespace-nowrap">
         <caption {id} class="sr-only">사용자별 지표</caption>
-        <thead class="text-xs">
+        <thead class="sticky top-0 z-20 text-xs">
             <tr class="border-b border-line">
                 <th scope="col" class="w-10 px-2 py-2 text-right lg:w-12 lg:px-3 font-medium text-muted"
                     >순위</th
@@ -113,9 +121,9 @@
                     </th>
                     <td class="px-3 py-2.5 text-right font-semibold tabular-nums">{integer(row.mmr)}</td>
                     <td class="px-3 py-2.5 text-right tabular-nums">
-                        <span class="block font-semibold">{integer(row.kda)}</span>
+                        <span class="block font-semibold">{decimal(row.kda)}</span>
                         <span class="block text-xs text-muted"
-                            >{integer(row.kills)} / {integer(row.deaths)} / {integer(row.assists)}</span
+                            >{decimal(row.kills)} / {decimal(row.deaths)} / {decimal(row.assists)}</span
                         >
                     </td>
                     <td class="px-3 py-2.5 text-right tabular-nums">
@@ -129,7 +137,7 @@
                     </td>
                     <td class="px-3 py-2.5 text-right tabular-nums">{row.games}</td>
                     <td class="px-3 py-2.5 text-right tabular-nums">{percent(row.killParticipation)}</td>
-                    <td class="px-3 py-2.5 text-right tabular-nums">{integer(row.csPerMin)}</td>
+                    <td class="px-3 py-2.5 text-right tabular-nums">{decimal(row.csPerMin)}</td>
                     <td class="px-3 py-2.5 text-right tabular-nums">{integer(row.damagePerMin)}</td>
                     <td class="px-3 py-2.5 text-right tabular-nums">{integer(row.visionPerGame)}</td>
                 </tr>
@@ -137,13 +145,7 @@
         </tbody>
     </table>
 </div>
-<PageNav
-    total={rows.length}
-    pageSize={PAGE_SIZE}
-    {current}
-    onchange={(next) => (current = next)}
-    label="리더보드 쪽 이동"
-/>
+<PageNav total={rows.length} pageSize={PAGE_SIZE} {current} onchange={changePage} label="리더보드 쪽 이동" />
 
 <style>
     .data-table tbody .leaderboard-row {

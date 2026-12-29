@@ -3,7 +3,7 @@ import type { MatchOperationContext } from '../../features/matches/types.ts';
 import type { Actor } from '../auth/types.ts';
 import { publicDisplayName, readPublicIdentities } from '../accounts/public-identity.ts';
 import type { Database, Transaction } from '../db/types.ts';
-import { games, matchSetSides, riotAccounts, scrimTeams } from '../db/schema.ts';
+import { games, matchSetSides, riotAccounts, scrimParticipantPreferences, scrimTeams } from '../db/schema.ts';
 import type { GuildContext } from '../../features/guild/types.ts';
 import { readGuild } from '../scrims/queries.ts';
 import { completedGames, findMatch, readLineup, readRoster } from './state.ts';
@@ -61,6 +61,19 @@ export async function readMatchOperationContext(
         .from(games)
         .where(eq(games.matchId, matchId))
         .limit(1);
+    const editLineup = operating && guild.isAdmin && !artifact && !lineup?.confirmedAt;
+    const preferences = editLineup
+        ? await tx
+              .select()
+              .from(scrimParticipantPreferences)
+              .where(
+                  inArray(
+                      scrimParticipantPreferences.scrimParticipantId,
+                      roster.map(({ participant }) => participant.id)
+                  )
+              )
+              .orderBy(asc(scrimParticipantPreferences.priority))
+        : [];
     const participant = Boolean(
         actor &&
         lineup?.players.some(
@@ -104,14 +117,17 @@ export async function readMatchOperationContext(
                             identity?.showRiotIds && account?.gameName && account.tagLine
                                 ? `${account.gameName}#${account.tagLine}`
                                 : null,
-                        position: participant.position
+                        position: participant.position,
+                        preferredPositions: preferences
+                            .filter((preference) => preference.scrimParticipantId === participant.id)
+                            .map((preference) => preference.position)
                     };
                 })
         })),
         can: {
             setSide: operating && guild.isAdmin,
-            editLineup: operating && guild.isAdmin && !artifact && !lineup?.confirmedAt,
-            confirmLineup: operating && guild.isAdmin && !artifact && !lineup?.confirmedAt,
+            editLineup,
+            confirmLineup: editLineup,
             releaseLineup: operating && guild.isAdmin && !artifact && Boolean(lineup?.confirmedAt),
             upload: operating && Boolean(lineup?.confirmedAt) && (guild.isAdmin || participant),
             revertResult: guild.isAdmin && Boolean(latest) && !blockedReason

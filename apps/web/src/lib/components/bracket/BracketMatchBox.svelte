@@ -151,9 +151,15 @@
     {@const won = match.winner === key}
     <div class={['flex min-h-11 items-stretch gap-2 pl-3', won && 'bg-success/5']}>
         <span class="flex min-w-0 flex-1 flex-col justify-center py-2">
-            <span class={['break-words text-sm', won ? 'font-bold' : 'font-medium', !team && 'text-muted']}>
-                {team?.name ?? (side.from ? `${labelOf(side.from)} 승자` : '미정')}
-            </span>
+            {#if team && (match.status === 'pending' || match.status === 'in_progress')}
+                <BracketTeamContent {team} />
+            {:else}
+                <span
+                    class={['break-words text-sm', won ? 'font-bold' : 'font-medium', !team && 'text-muted']}
+                >
+                    {team?.name ?? (side.from ? `${labelOf(side.from)} 승자` : '미정')}
+                </span>
+            {/if}
             {#if team && side.from}<span class="text-xs text-muted">{labelOf(side.from)} 승자</span>{/if}
         </span>
         {#if won}<span class="self-center text-xs font-semibold text-success">승</span>{/if}

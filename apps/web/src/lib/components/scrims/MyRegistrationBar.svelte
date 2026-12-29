@@ -35,18 +35,22 @@
     let registering = $state(false);
 
     const status = $derived(registration ? REGISTRATION_STATUS[registration.status] : null);
-    const account = $derived(accounts.find((item) => item.id === registration?.riotAccountId));
+    const account = $derived(
+        registration
+            ? accounts.find((item) => item.id === registration?.riotAccountId)
+            : (accounts.find((item) => item.id === primaryAccountId) ?? accounts[0])
+    );
+    const positions = $derived(
+        registration?.positions ??
+            (previousPositions.length ? previousPositions : POSITIONS.map((item) => item.key))
+    );
 
     async function register() {
         if (registering || !canRegister || registration) return;
         registering = true;
         try {
-            const positions = previousPositions.length
-                ? previousPositions
-                : POSITIONS.map((item) => item.key);
             const message = await postAction('register', {
-                riotAccountId:
-                    accounts.find((item) => item.id === primaryAccountId)?.id ?? accounts[0]?.id ?? '',
+                riotAccountId: account?.id ?? '',
                 positions: positions.join(',')
             });
             if (message) toast.error(message);
@@ -74,7 +78,7 @@
     aria-busy={registering || withdrawing}
 >
     <div class="flex items-center justify-between gap-2">
-        <h2 id="my-registration" class="text-[15px] font-bold">내 신청</h2>
+        <h2 id="my-registration" class="text-base font-bold">내 신청</h2>
         {#if registration && status}
             <StatusTag
                 text={MY_REGISTRATION[registration.status] ?? status.text}
@@ -83,29 +87,35 @@
         {/if}
     </div>
 
-    {#if registration && status}
+    {#if registration || canRegister}
         <dl class="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-y-2 text-ui">
             <dt class="text-muted">희망 포지션</dt>
-            <dd><PositionChips positions={registration.positions as LolPosition[]} /></dd>
+            <dd><PositionChips {positions} /></dd>
             <dt class="text-muted">Riot 계정</dt>
             <dd class="font-semibold wrap-anywhere">
-                {registration.riotAccountId ? (account?.riotId ?? '연결이 해제된 계정') : '계정 없이 참가'}
+                {account?.riotId ?? (registration?.riotAccountId ? '연결이 해제된 계정' : '계정 없이 참가')}
             </dd>
         </dl>
-        {#if canEdit}
+        {#if registration && canEdit}
             <div class="flex justify-end gap-2 border-t border-line pt-1">
                 <Button variant="quiet" loading={withdrawing} onclick={withdraw}>신청 철회</Button>
                 <Button variant="secondary" disabled={withdrawing} onclick={() => (dialogOpen = true)}>
                     수정
                 </Button>
             </div>
+        {:else if canRegister}
+            <Button
+                variant="primary"
+                size="sm"
+                loading={registering}
+                disabled={registering}
+                onclick={register}
+            >
+                신청하기
+            </Button>
         {/if}
     {:else if blockedReason}
         <p class="text-sm text-muted">{blockedReason}</p>
-    {:else if canRegister}
-        <Button variant="primary" size="sm" loading={registering} disabled={registering} onclick={register}>
-            신청하기
-        </Button>
     {/if}
 </section>
 
@@ -115,6 +125,6 @@
         editing
         {accounts}
         accountId={registration.riotAccountId ?? primaryAccountId ?? ''}
-        positions={registration.positions as LolPosition[]}
+        {positions}
     />
 {/if}

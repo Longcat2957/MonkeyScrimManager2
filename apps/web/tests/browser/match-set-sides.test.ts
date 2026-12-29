@@ -107,7 +107,10 @@ test('운영자는 세트 진영을 정하고 출전자는 실제 진영을 확�
     const review = dialog.getByRole('button', { name: '미리보기', exact: true });
     const submit = dialog.getByRole('button', { name: '이대로 등록', exact: true });
     assert.equal(await review.isDisabled(), true);
-    await dialog.getByRole('checkbox').check();
+    await dialog
+        .getByRole('listitem')
+        .getByRole('checkbox', { name: /블루 2팀 · 레드 1팀/ })
+        .check();
     await dialog.getByRole('radio', { name: '1팀' }).check();
     await dialog.getByRole('checkbox', { name: /블루 1팀 · 레드 2팀/, checked: false }).waitFor();
     assert.equal(await review.isDisabled(), true);

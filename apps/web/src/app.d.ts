@@ -3,6 +3,7 @@ import type { errorSnapshot, RequestDiagnostics } from '#lib/server/operations/c
 import type { CaughtError } from '@sveltejs/kit/hooks';
 import type { GuildContext, GuildSummary, SessionUser } from '#lib/features/guild/types.ts';
 import type { ScrimContext } from '#lib/features/scrims/types.ts';
+import type { MatchDetail } from '#lib/features/matches/types.ts';
 import type { Actor, AuthSession } from '#lib/server/auth/types.ts';
 
 declare global {
@@ -29,6 +30,7 @@ declare global {
             pendingGuilds?: Promise<{ guilds: GuildSummary[]; guildListError: string | null }>;
             guild?: GuildContext | null;
             scrim?: ScrimContext | null;
+            match?: MatchDetail;
         }
         // interface PageState {}
         // interface Platform {}

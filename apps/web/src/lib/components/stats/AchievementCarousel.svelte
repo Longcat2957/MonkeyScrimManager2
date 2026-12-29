@@ -8,13 +8,15 @@
 </script>
 
 <script lang="ts">
+    import { tick } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import type { AchievementRanking, SeasonTitleId } from '#lib/features/players/achievements.ts';
 
     let { items, current = $bindable(0) }: { items: AchievementRanking[]; current?: number } = $props();
 
-    const item = $derived(items[current] ?? items[0]);
+    const active = $derived(items[current] ? current : 0);
+    const item = $derived(items[active]);
     const artwork = {
         'season-kills': 'Zed',
         'season-assists': 'Yuumi',
@@ -47,14 +49,28 @@
         const left = Math.min(2, Math.floor((items.length - 1) / 2));
         const right = Math.min(2, items.length - 1 - left);
         for (let offset = -left; offset <= right && items.length; offset++) {
-            const entry = items[(current + offset + items.length) % items.length]!;
+            const entry = items[(active + offset + items.length) % items.length]!;
             result.push({ entry, offset, winners: entry.entries.filter((player) => player.rank === 1) });
         }
         return result;
     });
 
     function move(offset: number) {
-        if (items.length > 1) current = (current + offset + items.length) % items.length;
+        if (items.length > 1) current = (active + offset + items.length) % items.length;
+    }
+
+    let dots = $state<HTMLDivElement>();
+    async function navigateDots(event: KeyboardEvent) {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === 'ArrowLeft') move(-1);
+        else if (event.key === 'ArrowRight') move(1);
+        else if (event.key === 'Home') current = 0;
+        else if (event.key === 'End') current = items.length - 1;
+        else return;
+
+        event.preventDefault();
+        await tick();
+        dots?.querySelector<HTMLButtonElement>('[aria-current]')?.focus();
     }
 
     let touch: { x: number; y: number; id: number } | null = null;
@@ -98,8 +114,8 @@
                         class="slide"
                         data-art={art}
                         data-active={offset === 0}
-                        data-prev={entry.id === items[(current - 1 + items.length) % items.length]?.id}
-                        data-next={entry.id === items[(current + 1) % items.length]?.id}
+                        data-prev={entry.id === items[(active - 1 + items.length) % items.length]?.id}
+                        data-next={entry.id === items[(active + 1) % items.length]?.id}
                         inert={offset !== 0}
                         aria-hidden={offset !== 0}
                         style:--offset={offset}
@@ -184,16 +200,29 @@
                 {/each}
             {/if}
             <p class="sr-only" aria-live="polite" aria-atomic="true">
-                {items.length}개 중 {current + 1}번째 칭호: {item.title}
+                {items.length}개 중 {active + 1}번째 칭호: {item.title}
             </p>
             {#if items.length > 1}
-                <div role="group" aria-label="칭호 바로 선택" class="dots flex flex-wrap justify-center">
+                <span
+                    aria-hidden="true"
+                    class="count hidden text-center text-sm font-semibold text-ink-2 tabular-nums"
+                >
+                    {active + 1} / {items.length}
+                </span>
+                <div
+                    bind:this={dots}
+                    role="group"
+                    aria-label="칭호 바로 선택"
+                    class="dots flex flex-wrap justify-center"
+                >
                     {#each items as achievement, index (achievement.id)}
                         <button
                             type="button"
                             class="dot"
                             aria-label={achievement.title}
-                            aria-current={index === current ? 'true' : undefined}
+                            aria-current={index === active ? 'true' : undefined}
+                            tabindex={index === active ? 0 : -1}
+                            onkeydown={navigateDots}
                             onclick={() => (current = index)}
                         ></button>
                     {/each}
@@ -323,7 +352,7 @@
         content: '';
         height: 0.375rem;
         width: 0.375rem;
-        border-radius: 1rem;
+        border-radius: var(--radius-small);
         background: var(--color-line-strong);
     }
     .dot[aria-current='true']::after {
@@ -346,10 +375,10 @@
             background: var(--color-ink);
         }
     }
-    /* 좁으면 화살표가 카드 모서리를 가리지 않도록 점과 한 행에 둔다. */
+    /* 좁으면 화살표를 카드 아래로 옮기고 작은 점 대신 현재 순서를 표시한다. */
     @container (max-width: 35rem) {
         .frame {
-            grid-template-areas: 'stage stage stage' 'prev dots next';
+            grid-template-areas: 'stage stage stage' 'prev count next';
             align-items: center;
         }
         .arrow.prev,
@@ -377,12 +406,12 @@
             width: 2.5rem;
             height: 2.5rem;
         }
-        /* 칭호 15개가 화살표 사이 한 줄에 들어가는 폭이다. 같은 이동은 화살표로도 할 수 있다. */
-        .dot {
-            width: 0.875rem;
+        .dots {
+            display: none;
         }
-        .dot[aria-current='true']::after {
-            width: 0.75rem;
+        .count {
+            grid-area: count;
+            display: block;
         }
     }
     @media (prefers-reduced-motion: reduce) {

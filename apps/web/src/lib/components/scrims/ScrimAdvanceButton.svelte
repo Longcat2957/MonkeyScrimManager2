@@ -58,10 +58,10 @@
         })}>진영 선택·내전 시작</a
     >
 {:else if phaseAction}
-    <div class="flex flex-col items-end gap-1">
+    <div class={['flex flex-col items-end gap-1', phaseAction.key === 'close' && 'max-md:w-full']}>
         <Button
             variant="primary"
-            class="px-3.5"
+            class={phaseAction.key === 'close' ? 'px-3.5 max-md:w-full' : 'px-3.5'}
             disabled={advancing || Boolean(phaseAction.blockedReason)}
             loading={advancing}
             onclick={advance}

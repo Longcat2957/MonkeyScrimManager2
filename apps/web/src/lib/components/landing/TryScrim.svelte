@@ -46,12 +46,6 @@
     );
     const sample = $derived([new File([new Uint8Array(1)], SAMPLE_ROFL_NAME)]);
     const result = $derived(demo.result);
-    const maxDamage = $derived(
-        Math.max(
-            0,
-            ...(result?.game.sides.flatMap((side) => side.players.map((player) => player.damage ?? 0)) ?? [])
-        )
-    );
     const lanes = $derived.by(() => {
         const counts = Object.fromEntries(
             (['top', 'jungle', 'mid', 'bot', 'support'] as LolPosition[]).map((key) => [
@@ -221,7 +215,6 @@
                     lineup={result.lineup}
                     guildId={demo.scrimId}
                     durationSec={result.game.durationSec}
-                    {maxDamage}
                     ondetail={(player) => {
                         detail = player;
                         detailOpen = true;

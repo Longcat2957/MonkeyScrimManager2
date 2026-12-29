@@ -5,6 +5,7 @@
     import { page } from '$app/state';
     import Button from '#lib/components/common/Button.svelte';
     import Dialog from '#lib/components/common/Dialog.svelte';
+    import RadioGroup from '#lib/components/common/RadioGroup.svelte';
     import SwitchCell from '#lib/components/common/SwitchCell.svelte';
     import TextField from '#lib/components/common/TextField.svelte';
     import DateField from '#lib/components/common/DateField.svelte';
@@ -76,9 +77,10 @@
             .filter(([field]) => !can(field as ScrimSettingsField))
             .map(([, label]) => label)
     );
-    const capacityLine = $derived(
-        `선발 ${playCapacity(input.teamCount)}명 · 전체 신청이 ${registrationCapacity(input)}명 미만이면 대기 신청도 가능해요.`
-    );
+    const teamOptions = [TEAM_COUNT.min, TEAM_COUNT.max].map((count) => ({
+        value: String(count),
+        label: `${count}팀 · ${playCapacity(count)}명`
+    }));
     const dirty = $derived(JSON.stringify(input) !== JSON.stringify(fromSettings(initial)));
 
     async function close() {
@@ -147,36 +149,6 @@
     };
 </script>
 
-{#snippet counter(
-    label: string,
-    value: number,
-    range: { min: number; max: number; step?: number },
-    apply: (next: number) => void
-)}
-    <fieldset class="min-w-0 border-0 p-0">
-        <legend class="mb-1.5 text-xs font-semibold text-muted">{label}</legend>
-        <div
-            class="inline-flex max-w-full items-center overflow-hidden rounded-form border border-line-strong bg-surface-2"
-        >
-            <button
-                type="button"
-                class="grid size-9 place-items-center text-base hover:bg-surface-hover focus-visible:-outline-offset-2 disabled:opacity-45 pointer-coarse:size-11"
-                aria-label={`${label} 줄이기`}
-                disabled={value <= range.min}
-                onclick={() => apply(Math.max(range.min, value - (range.step ?? 1)))}>−</button
-            >
-            <output class="min-w-7 border-x border-line text-center text-sm font-bold">{value}</output>
-            <button
-                type="button"
-                class="grid size-9 place-items-center text-base hover:bg-surface-hover focus-visible:-outline-offset-2 disabled:opacity-45 pointer-coarse:size-11"
-                aria-label={`${label} 늘리기`}
-                disabled={value >= range.max}
-                onclick={() => apply(Math.min(range.max, value + (range.step ?? 1)))}>+</button
-            >
-        </div>
-    </fieldset>
-{/snippet}
-
 <!-- 폼이 dialog를 감싸므로 footer 버튼도 같은 제출에 속한다. 닫기는 확인 절차를 거친 뒤에만 일어난다. -->
 <svelte:window onkeydown={escape} />
 <form
@@ -218,20 +190,42 @@
             {#if can('teamCount') || can('reserveCapacity')}
                 <div class="flex flex-col gap-2.5 border-t border-line pt-3">
                     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-3">
-                        {@render counter(
-                            '팀 수',
-                            input.teamCount,
-                            TEAM_COUNT,
-                            (next) => (input.teamCount = next)
-                        )}
-                        {@render counter(
-                            '추가 신청 정원',
-                            input.reserveCapacity,
-                            RESERVE_CAPACITY,
-                            (next) => (input.reserveCapacity = next)
-                        )}
+                        <RadioGroup
+                            legend="팀 수"
+                            name="teamCount"
+                            options={teamOptions}
+                            bind:value={
+                                () => String(input.teamCount), (value) => (input.teamCount = Number(value))
+                            }
+                        />
+                        <fieldset class="min-w-0 border-0 p-0">
+                            <legend class="mb-1.5 text-xs font-semibold text-muted">추가 신청 정원</legend>
+                            <div
+                                class="inline-flex max-w-full items-center overflow-hidden rounded-form border border-line-strong bg-surface-2"
+                            >
+                                <button
+                                    type="button"
+                                    class="grid size-9 place-items-center text-base hover:bg-surface-hover focus-visible:-outline-offset-2 disabled:opacity-45 pointer-coarse:size-11"
+                                    aria-label="추가 신청 정원 줄이기"
+                                    disabled={input.reserveCapacity <= RESERVE_CAPACITY.min}
+                                    onclick={() => input.reserveCapacity--}>−</button
+                                >
+                                <output class="min-w-7 border-x border-line text-center text-sm font-bold"
+                                    >{input.reserveCapacity}</output
+                                >
+                                <button
+                                    type="button"
+                                    class="grid size-9 place-items-center text-base hover:bg-surface-hover focus-visible:-outline-offset-2 disabled:opacity-45 pointer-coarse:size-11"
+                                    aria-label="추가 신청 정원 늘리기"
+                                    disabled={input.reserveCapacity >= RESERVE_CAPACITY.max}
+                                    onclick={() => input.reserveCapacity++}>+</button
+                                >
+                            </div>
+                        </fieldset>
                     </div>
-                    <p class="text-ui font-medium text-ink-2" aria-live="polite">{capacityLine}</p>
+                    <p class="text-ui font-medium text-ink-2" aria-live="polite">
+                        전체 신청이 {registrationCapacity(input)}명 미만이면 대기 신청도 가능해요.
+                    </p>
                 </div>
             {/if}
 

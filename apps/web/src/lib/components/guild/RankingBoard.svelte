@@ -6,9 +6,7 @@
     import PlayerFace from '#lib/components/common/PlayerFace.svelte';
     import SectionState from '#lib/components/common/SectionState.svelte';
     import SelectionTabs from '#lib/components/common/SelectionTabs.svelte';
-    import SeasonSelector from '#lib/components/common/SeasonSelector.svelte';
     import Spinner from '#lib/components/common/Spinner.svelte';
-    import type { RecordSeason } from '#lib/features/seasons.ts';
     import type { GuildRanking, LolPosition, RankingEntry, RankingPage } from '#lib/features/guild/types.ts';
     import { POSITIONS } from '#lib/features/labels.ts';
     import type { SectionResult } from '#lib/features/section.ts';
@@ -17,11 +15,10 @@
         guildId: string;
         ranking: SectionResult<GuildRanking | null>;
         onretry: () => Promise<void>;
-        seasons?: RecordSeason[];
         selectedSeasonId?: string | null;
     };
 
-    let { guildId, ranking, onretry, seasons = [], selectedSeasonId = null }: Props = $props();
+    let { guildId, ranking, onretry, selectedSeasonId = null }: Props = $props();
 
     let active = $state(0);
     const position = $derived(POSITIONS[active]);
@@ -170,16 +167,13 @@
     </a>
 {/snippet}
 
-<section aria-labelledby="ranking" class="@container min-w-0">
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pb-3">
-        <h2 id="ranking" class="text-2xl font-bold">서버 순위</h2>
-        {#if seasons.length}
-            <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-                <span class="text-xs text-muted">포지션별 MMR</span>
-                <SeasonSelector {seasons} {selectedSeasonId} />
-            </div>
-        {:else if ranking.ok && ranking.value}
-            <span class="text-xs text-muted">{ranking.value.seasonName} · 포지션별 MMR</span>
+<section aria-labelledby="ranking" class="panel @container overflow-hidden">
+    <div class="panel-bar min-h-15 pointer-coarse:min-h-19">
+        <h2 id="ranking" class="text-base font-bold">서버 순위</h2>
+        {#if ranking.ok && ranking.value}
+            <span class="min-w-0 flex-1 text-right text-xs wrap-anywhere text-muted">
+                {ranking.value.seasonName} · 포지션별 MMR
+            </span>
         {/if}
     </div>
 
@@ -188,59 +182,45 @@
     {:else if !ranking.value}
         <SectionState state="empty" message="조회할 시즌의 순위가 아직 없어요" />
     {:else}
-        <div class="panel overflow-hidden">
-            <div role="group" aria-label="포지션 선택" class="border-b border-line p-2">
-                <SelectionTabs
-                    labels={POSITIONS.map(({ text }) => text)}
-                    {active}
-                    onchange={selectPosition}
-                />
-            </div>
-            {#if board && board.entries.length}
-                <!-- 카드 안에서 스크롤하며 다음 순위를 불러온다. 페이지 전체 길이는 늘어나지 않는다. -->
-                <div bind:this={scroller} class="relative max-h-96 overflow-y-auto overscroll-contain">
-                    <ul aria-label={`${position.text} 순위`} class="divide-y divide-line">
-                        {#each board.entries as entry (identityKey(entry))}
-                            <li
-                                animate:flip={{
-                                    duration: prefersReducedMotion.current ? 0 : 240,
-                                    easing: cubicOut
-                                }}
-                            >
-                                {@render row(entry)}
-                            </li>
-                        {/each}
-                    </ul>
-                    <div
-                        bind:this={sentinel}
-                        class="px-3 py-3 text-center text-xs text-muted"
-                        aria-live="polite"
-                    >
-                        {#if failed}
-                            <button
-                                type="button"
-                                class="min-h-11 px-3 underline"
-                                onclick={() => void loadMore()}
-                            >
-                                불러오지 못했어요. 눌러서 다시 시도해 주세요
-                            </button>
-                        {:else if loading}
-                            <Spinner label="순위 불러오는 중" />
-                        {:else if !board.hasMore}
-                            마지막 순위예요
-                        {/if}
-                    </div>
-                </div>
-                {#if pinnedMe}
-                    <div class="border-t border-line bg-selected">
-                        {@render row(pinnedMe)}
-                    </div>
-                {/if}
-            {:else}
-                <p class="px-3 py-8 text-center text-sm text-muted">
-                    {position.text} 기록이 아직 없어요
-                </p>
-            {/if}
+        <div role="group" aria-label="포지션 선택" class="border-b border-line p-2">
+            <SelectionTabs labels={POSITIONS.map(({ text }) => text)} {active} onchange={selectPosition} />
         </div>
+        {#if board && board.entries.length}
+            <!-- 카드 안에서 스크롤하며 다음 순위를 불러온다. 페이지 전체 길이는 늘어나지 않는다. -->
+            <div bind:this={scroller} class="relative max-h-96 overflow-y-auto overscroll-contain">
+                <ul aria-label={`${position.text} 순위`} class="divide-y divide-line">
+                    {#each board.entries as entry (identityKey(entry))}
+                        <li
+                            animate:flip={{
+                                duration: prefersReducedMotion.current ? 0 : 240,
+                                easing: cubicOut
+                            }}
+                        >
+                            {@render row(entry)}
+                        </li>
+                    {/each}
+                </ul>
+                <div bind:this={sentinel} class="px-3 py-3 text-center text-xs text-muted" aria-live="polite">
+                    {#if failed}
+                        <button type="button" class="min-h-11 px-3 underline" onclick={() => void loadMore()}>
+                            불러오지 못했어요. 눌러서 다시 시도해 주세요
+                        </button>
+                    {:else if loading}
+                        <Spinner label="순위 불러오는 중" />
+                    {:else if !board.hasMore}
+                        마지막 순위예요
+                    {/if}
+                </div>
+            </div>
+            {#if pinnedMe}
+                <div class="border-t border-line bg-selected">
+                    {@render row(pinnedMe)}
+                </div>
+            {/if}
+        {:else}
+            <p class="px-3 py-8 text-center text-sm text-muted">
+                {position.text} 기록이 아직 없어요
+            </p>
+        {/if}
     {/if}
 </section>

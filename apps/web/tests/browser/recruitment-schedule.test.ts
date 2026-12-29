@@ -16,6 +16,8 @@ test('새 모집의 한국 시각·설정 변경·명시적인 미정을 웹과 
     assert.equal(await create.getByLabel('날짜', { exact: true }).inputValue(), '2026/11/20');
     assert.equal(await create.getByLabel('시각', { exact: true }).inputValue(), '00:15');
     await create.getByLabel('제목', { exact: true }).fill(title);
+    assert.equal(await create.getByRole('radio', { name: '2팀 · 10명' }).isChecked(), true);
+    await create.getByRole('radio', { name: '4팀 · 20명' }).check();
     await create.getByRole('button', { name: '만들기', exact: true }).click();
     await page.waitForURL(`${list}/*`);
     const scrimId = new URL(page.url()).pathname.split('/').at(-1)!;
@@ -41,6 +43,7 @@ test('새 모집의 한국 시각·설정 변경·명시적인 미정을 웹과 
         await page.getByRole('menuitem', { name: '내전 설정 수정', exact: true }).click();
     };
     await edit();
+    assert.equal(await settings.getByRole('radio', { name: '4팀 · 20명' }).isChecked(), true);
     assert.equal(await time.inputValue(), '00:15');
     await date.fill('20261121');
     await time.fill('');

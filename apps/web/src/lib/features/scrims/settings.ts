@@ -6,7 +6,7 @@ import type {
 } from '#lib/features/scrims/types.ts';
 
 export const TITLE_MAX = 50;
-export const TEAM_COUNT = { min: 2, max: 4, step: 2 } as const;
+export const TEAM_COUNT = { min: 2, max: 4 } as const;
 export const RESERVE_CAPACITY = { min: 0, max: 10 };
 export const PLAYERS_PER_TEAM = 5;
 

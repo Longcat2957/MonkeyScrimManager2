@@ -5,7 +5,7 @@ import {
     groupSeasonTitles,
     type SeasonTitleHolder
 } from '../src/lib/features/players/achievements.ts';
-import { percent } from '../src/lib/features/players/format.ts';
+import { decimal, percent } from '../src/lib/features/players/format.ts';
 import { championRecords, duoRecords, summarize, topPercents } from '../src/lib/features/players/stats.ts';
 import type { PlayerGame } from '../src/lib/features/players/types.ts';
 import { findMockPlayer, listMockPlayerGames } from '../src/lib/mocks/players.ts';
@@ -31,6 +31,13 @@ const game = (overrides: Partial<PlayerGame>): PlayerGame => ({
     durationSec: 1200,
     teammates: [],
     ...overrides
+});
+
+test('KDA와 분당 CS는 소수 한 자리로 반올림하고 0과 누락을 구별한다', () => {
+    assert.equal(decimal(4.25), '4.3');
+    assert.equal(decimal(6.14), '6.1');
+    assert.equal(decimal(0), '0.0');
+    assert.equal(decimal(null), '—');
 });
 
 test('요약 지표를 게임 기준으로 계산하고 게임이 없으면 null이다', () => {

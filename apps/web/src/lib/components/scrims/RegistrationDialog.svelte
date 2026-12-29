@@ -29,7 +29,8 @@
 
     let accountId = $state(untrack(() => initialAccount));
     let positions = $state<LolPosition[]>(untrack(() => [...initialPositions]));
-    let positionsError = $state('');
+    let missingPositions = $state(false);
+    let serverPositionsError = $state('');
     let formError = $state('');
     let pending = $state(false);
     let refreshRequired = $state(false);
@@ -37,6 +38,18 @@
     const id = $props.id();
 
     const title = $derived(editing ? '신청 수정' : '참가 신청');
+    const positionsError = $derived(
+        missingPositions ? '희망 포지션을 하나 이상 골라 주세요' : serverPositionsError
+    );
+    const anyPosition = $derived(positions.length === POSITIONS.length);
+    const primaryOptions = $derived(
+        !positions.length || anyPosition
+            ? [{ value: '', label: anyPosition ? '포지션 무관' : '희망 포지션을 먼저 골라 주세요' }]
+            : POSITIONS.filter(({ key }) => positions.includes(key)).map(({ key, text }) => ({
+                  value: key,
+                  label: text
+              }))
+    );
     const accountOptions = $derived([
         { value: '', label: '계정 없이 참가' },
         ...accounts.map((item) => ({ value: item.id, label: item.riotId }))
@@ -48,7 +61,8 @@
         untrack(() => {
             accountId = initialAccount;
             positions = [...initialPositions];
-            positionsError = '';
+            missingPositions = false;
+            serverPositionsError = '';
             formError = '';
             refreshRequired = false;
         });
@@ -62,6 +76,12 @@
         positions = positions.includes(position)
             ? positions.filter((item) => item !== position)
             : [...positions, position];
+        missingPositions = false;
+    }
+
+    function choosePrimary(value: string) {
+        const primary = positions.find((position) => position === value);
+        if (primary) positions = [primary, ...positions.filter((position) => position !== primary)];
     }
 
     const submit: SubmitFunction = ({ formData, cancel }) => {
@@ -69,13 +89,14 @@
             cancel();
             return;
         }
-        formError = '';
-        positionsError = positions.length ? '' : '희망 포지션을 하나 이상 골라 주세요';
-        if (positionsError) {
+        if (!positions.length) {
+            missingPositions = true;
             cancel();
             void tick().then(() => form?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.focus());
             return;
         }
+        serverPositionsError = '';
+        formError = '';
         formData.set('riotAccountId', accountId);
         formData.set('positions', positions.join(','));
         pending = true;
@@ -85,8 +106,10 @@
                     await update({ reset: false });
                     open = false;
                 } else if (result.type === 'failure') {
-                    positionsError = String(result.data?.positionsError ?? '');
-                    formError = positionsError ? '' : String(result.data?.message ?? '저장하지 못했어요');
+                    serverPositionsError = String(result.data?.positionsError ?? '');
+                    formError = serverPositionsError
+                        ? ''
+                        : String(result.data?.message ?? '저장하지 못했어요');
                     if (result.status === 409) await invalidateAll();
                 } else {
                     formError =
@@ -147,6 +170,12 @@
                     </p>
                 {/if}
             </fieldset>
+            <SelectField
+                label="주 포지션"
+                options={primaryOptions}
+                bind:value={() => (anyPosition ? '' : (positions[0] ?? '')), choosePrimary}
+                disabled={pending || refreshRequired || positions.length < 2 || anyPosition}
+            />
         </div>
         {#snippet footer()}
             {#if formError}

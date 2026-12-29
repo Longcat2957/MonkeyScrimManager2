@@ -134,6 +134,7 @@ async function injectedState(
         });
         await page.goto(f.url + f.paths.stats + '?season=' + f.previousSeason.id + '&min=1&position=top');
         await ready(page);
+        await page.getByRole('heading', { name: '챔피언 탑', exact: true }).waitFor();
         await page
             .getByRole('group', { name: '포지션 필터', exact: true })
             .getByRole('button', { name: '전체', exact: true })
@@ -141,6 +142,7 @@ async function injectedState(
         await page.waitForURL((url) => !url.searchParams.has('position'));
         const leaderboard = page.getByRole('region', { name: '사용자별 지표', exact: true });
         await leaderboard.locator('tbody tr').nth(19).waitFor();
+        await page.getByRole('heading', { name: '챔피언', exact: true }).waitFor();
         const badge = leaderboard.getByText('20대 사망원인 1위 한라인만 더', { exact: true });
         const nameBox = await leaderboard.getByText('UI 주입 사용자 16', { exact: true }).boundingBox();
         const badgeBox = await badge.boundingBox();
@@ -170,20 +172,63 @@ async function injectedState(
         const box = await points.boundingBox();
         const region = await leaderboard.boundingBox();
         assert.ok(box && region && box.x >= region.x && box.x + box.width <= region.x + region.width);
+        if (width === 390) {
+            // 12위의 오른쪽 지표를 읽을 때 선수 이름과 열 제목을 함께 볼 수 있어야 한다.
+            const twelfth = leaderboard.locator('tbody tr').nth(11);
+            await twelfth
+                .getByRole('cell')
+                .last()
+                .evaluate((cell) => {
+                    cell.scrollIntoView({ block: 'center', inline: 'end' });
+                });
+            const viewport = await leaderboard.boundingBox();
+            const vision = await leaderboard.getByRole('columnheader', { name: '시야' }).boundingBox();
+            const name = await twelfth.getByRole('rowheader').boundingBox();
+            assert.ok(viewport && vision && name);
+            assert.ok(Math.abs(vision.y - viewport.y) < 1 && Math.abs(name.x - viewport.x) < 1);
+            assert.ok(vision.x + vision.width <= viewport.x + viewport.width + 1);
+            assert.ok(name.y > vision.y && name.y + name.height <= viewport.y + viewport.height);
+        }
         await page
             .getByRole('navigation', { name: '리더보드 쪽 이동', exact: true })
             .getByRole('button', { name: '2', exact: true })
             .press('Enter');
         assert.equal(await firstRow.getByRole('link').getAttribute('aria-label'), 'UI 주입 사용자 21');
+        assert.equal(await leaderboard.evaluate((node) => node.scrollTop), 0);
         await page
             .getByRole('navigation', { name: '챔피언 쪽 이동', exact: true })
             .getByRole('button', { name: '2', exact: true })
             .press('Enter');
         const deck = page.getByRole('group', { name: '시즌 칭호', exact: true });
         const cards = deck.locator('article');
+        const next = deck.getByRole('button', { name: '다음 칭호' });
+        const dots = deck.getByRole('group', { name: '칭호 바로 선택' }).getByRole('button');
+        await next.focus();
+        if (width === 390) {
+            assert.equal(await dots.count(), 0);
+        } else {
+            for (const [key, index] of [
+                ['Tab', 0],
+                ['ArrowLeft', 4],
+                ['ArrowRight', 0],
+                ['End', 4],
+                ['Home', 0]
+            ] as const) {
+                await page.keyboard.press(key);
+                assert.equal(await dots.nth(index).evaluate((node) => node === document.activeElement), true);
+                assert.equal(await dots.nth(index).getAttribute('aria-current'), 'true');
+            }
+        }
+        await page.keyboard.press('Tab');
+        assert.equal(await deck.evaluate((node) => node.contains(document.activeElement)), false);
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         // 양끝을 지나고 바로 반대로 움직여도 칭호와 포지션마다 자기 배경 한 장만 보인다.
-        for (const direction of ['이전', '다음', '다음', '이전']) {
+        for (const [direction, number] of [
+            ['이전', 5],
+            ['다음', 1],
+            ['다음', 2],
+            ['이전', 1]
+        ] as const) {
             await deck.getByRole('button', { name: direction + ' 칭호' }).dispatchEvent('click');
             const sources = await cards
                 .locator('img.splash')
@@ -194,10 +239,10 @@ async function injectedState(
                 await deck.locator('[data-active="true"]').evaluate((card) => getComputedStyle(card).opacity),
                 '1'
             );
-            const selected = deck.locator('button[aria-current="true"]');
+            if (width === 390) await deck.getByText(`${number} / 5`, { exact: true }).waitFor();
             assert.equal(
                 await deck.locator('[data-active="true"] h3').innerText(),
-                await selected.getAttribute('aria-label')
+                await deck.locator('button[aria-current="true"]').getAttribute('aria-label')
             );
         }
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -519,6 +564,8 @@ for (const width of [1440, 390])
                     await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
                     false
                 );
+                // 문서로 이동하며 시작한 시연 이미지 요청이 끝나기 전에 응답을 폐기하지 않는다.
+                await context.unrouteAll({ behavior: 'wait' });
                 await context.close();
                 if ((width === 1440 && theme === 'primary') || (width === 390 && theme === 'dark'))
                     await injectedState(browser, f, width, theme);

@@ -44,14 +44,6 @@
         )
     );
     const labels = $derived(match.games.map((game) => `${game.order}세트`));
-    const maxDamage = $derived(
-        Math.max(
-            0,
-            ...(data.game?.sides.flatMap((side) =>
-                side.players.flatMap((player) => [player.damage ?? 0, player.damageTaken ?? 0])
-            ) ?? [])
-        )
-    );
     const remaining = $derived(Math.max(0, match.bestOf - match.games.length));
     const operation = $derived(data.operation);
     const lineupOperation = $derived('lineup' in operation ? operation : null);
@@ -324,6 +316,19 @@
     {#if data.game}
         <section aria-labelledby="game-heading" class="flex min-w-0 flex-col gap-3" aria-busy={changing}>
             {#if changing}<p role="status" class="text-sm text-muted">세트를 불러오는 중</p>{/if}
+            <div class="panel overflow-hidden">
+                <GameHero game={data.game} />
+                <GameTeamTable
+                    sides={data.game.sides}
+                    lineup={lineupOperation?.lineup ?? null}
+                    {guildId}
+                    durationSec={data.game.durationSec}
+                    ondetail={(player) => {
+                        detailSelection = { gameId: data.game!.id, playerKey: player.key };
+                        detailOpen = true;
+                    }}
+                />
+            </div>
             {#if canRevertGame || revertFailure || (lineupOperation?.blockedReason && lineupOperation.latestGameId === data.game.id)}
                 <div class="flex flex-wrap items-center justify-end gap-2">
                     {#if revertFailure}<p role="alert" class="text-sm text-error">{revertFailure}</p>{/if}
@@ -341,20 +346,6 @@
                     {/if}
                 </div>
             {/if}
-            <div class="panel overflow-hidden">
-                <GameHero game={data.game} />
-                <GameTeamTable
-                    sides={data.game.sides}
-                    lineup={lineupOperation?.lineup ?? null}
-                    {guildId}
-                    durationSec={data.game.durationSec}
-                    {maxDamage}
-                    ondetail={(player) => {
-                        detailSelection = { gameId: data.game!.id, playerKey: player.key };
-                        detailOpen = true;
-                    }}
-                />
-            </div>
         </section>
     {/if}
     {#if lineupOperation && ['pending', 'in_progress'].includes(match.status)}

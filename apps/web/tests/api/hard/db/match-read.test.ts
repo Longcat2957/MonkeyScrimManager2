@@ -160,6 +160,33 @@ test('아직 결과가 없는 실제 Match는 빈 경기와 빈 피어리스 안
     assert.equal(detail?.match.scoreB, 0);
 });
 
+test('경매 희망 포지션은 라인업을 편집할 수 있는 운영자만 신청 순서로 본다', async (t) => {
+    const f = await createMatchResultFixture(t, { method: 'auction' });
+    const scrimParticipantId = f.participants[0]!.id;
+    await f.db.insert(schema.scrimParticipantPreferences).values([
+        { scrimParticipantId, position: 'mid', priority: 2 },
+        { scrimParticipantId, position: 'support', priority: 1 }
+    ]);
+    const read = async (actor: typeof f.manager | null) => {
+        const view = await getMatchOperationContext(f.db, actor, f.guildId, f.match.id);
+        return view.teams
+            .flatMap((team) => team.players)
+            .find((p) => p.participantId === scrimParticipantId)!;
+    };
+    const player = await read(f.manager);
+    assert.deepEqual(player.preferredPositions, ['support', 'mid']);
+    assert.equal(player.position, null);
+    assert.deepEqual((await read(null)).preferredPositions, []);
+    assert.deepEqual((await read(f.actors[2]!)).preferredPositions, []);
+    await f.confirm();
+    assert.deepEqual((await read(f.manager)).preferredPositions, []);
+    const [assigned] = await f.db
+        .select()
+        .from(schema.matchLineupPlayers)
+        .where(eq(schema.matchLineupPlayers.participantId, scrimParticipantId));
+    assert.equal(assigned?.position, 'top');
+});
+
 test('경기 운영 조회는 공개되며 확정 출전자와 관리자의 업로드 권한만 제공한다', async (t) => {
     const f = await createMatchResultFixture(t, { keepAutomaticLineup: true });
     const anonymous = await getMatchOperationContext(f.db, null, f.guildId, f.match.id);

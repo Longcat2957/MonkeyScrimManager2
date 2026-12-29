@@ -15,7 +15,7 @@
     import StatsRefreshControls from '#lib/components/stats/StatsRefreshControls.svelte';
     import type { LolPosition } from '#lib/features/guild/types.ts';
     import { POSITIONS } from '#lib/features/labels.ts';
-    import { integer } from '#lib/features/players/format.ts';
+    import { decimal, integer } from '#lib/features/players/format.ts';
     import { formatDuration } from '#lib/features/matches/format.ts';
     import {
         normalizeStatsFilters,
@@ -41,6 +41,7 @@
         ...POSITIONS.map((position) => ({ key: position.key, text: position.text }))
     ];
 
+    const positionIndex = $derived(FILTERS.findIndex((filter) => filter.key === data.position));
     const guildId = $derived(page.params.guildId!);
     const changing = $derived(navigating.to?.route.id === page.route.id);
     let automatic = $state(true);
@@ -271,7 +272,7 @@
         {@const kpis = [
             ['평균 게임 시간', formatDuration(data.kpis.averageDurationSec), null],
             ['분당 킬', integer(data.kpis.killsPerMinute), null],
-            ['평균 KDA', integer(data.kpis.kda), '(킬+어시스트) / 데스'],
+            ['평균 KDA', decimal(data.kpis.kda), '(킬+어시스트) / 데스'],
             ['사용한 챔피언', integer(data.kpis.champions), null]
         ] as const}
         <section
@@ -305,44 +306,22 @@
     {/if}
 
     {#if !data.empty}
-        <section aria-labelledby="achievements" class="panel overflow-hidden">
-            <div class="panel-bar">
-                <h2 id="achievements" tabindex="-1" class="scroll-mt-20 text-base font-semibold">
-                    시즌 칭호
-                </h2>
-                {#if data.achievements.length}
-                    <Button
-                        variant="secondary"
-                        class="min-h-11 px-3 text-ui"
-                        onclick={() => (rankingOpen = true)}>칭호별 순위</Button
-                    >
-                {/if}
-            </div>
-            <div class="p-3">
-                {#if data.achievements.length}
-                    <AchievementCarousel
-                        items={data.achievements}
-                        bind:current={() => achievementIndex, selectAchievement}
-                    />
-                {:else}
-                    <SectionState state="empty" message="이 시즌에는 아직 칭호 보유자가 없어요" />
-                {/if}
-            </div>
-        </section>
         <!-- 포지션 필터는 리더보드와 챔피언에만 적용한다. -->
         <div class="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <div role="group" aria-label="포지션 필터" class="min-w-0 max-w-full">
                 <SelectionTabs
                     labels={FILTERS.map((filter) => filter.text)}
-                    active={FILTERS.findIndex((filter) => filter.key === data.position)}
+                    active={positionIndex}
                     onchange={(index) => navigate({ position: FILTERS[index]!.key })}
                 />
             </div>
-            <nav
-                aria-label="통계"
-                class="flex flex-wrap items-center gap-4 text-ui font-semibold text-ink-2 @min-[64rem]:hidden"
-            >
-                <a class="inline-flex min-h-11 items-center hover:text-nexus" href="#champion-stats">챔피언</a
+            <nav aria-label="통계" class="flex flex-wrap items-center gap-4 text-ui font-semibold text-ink-2">
+                <a
+                    class="inline-flex min-h-11 items-center hover:text-nexus @min-[64rem]:hidden"
+                    href="#champion-stats">챔피언</a
+                >
+                <a class="inline-flex min-h-11 items-center hover:text-nexus" href="#achievements"
+                    >시즌 칭호</a
                 >
             </nav>
         </div>
@@ -402,8 +381,15 @@
 
             <section aria-labelledby="champion-stats" class="panel min-w-0 overflow-hidden">
                 <div class="panel-bar">
-                    <h2 id="champion-stats" tabindex="-1" class="scroll-mt-20 text-base font-semibold">
+                    <h2
+                        id="champion-stats"
+                        tabindex="-1"
+                        class="flex scroll-mt-20 items-baseline gap-2 text-base font-semibold"
+                    >
                         챔피언
+                        {#if data.position !== 'all'}
+                            <span class="text-sm font-medium text-ink-2">{FILTERS[positionIndex]!.text}</span>
+                        {/if}
                     </h2>
                 </div>
                 {#if data.champions.length}
@@ -447,7 +433,7 @@
                                                 : '-'}</td
                                         >
                                         <td class="px-4 py-2 text-right tabular-nums"
-                                            >{integer(record.kda)}</td
+                                            >{decimal(record.kda)}</td
                                         >
                                     </tr>
                                 {/each}
@@ -466,6 +452,31 @@
                 {/if}
             </section>
         </div>
+
+        <section aria-labelledby="achievements" class="panel overflow-hidden">
+            <div class="panel-bar">
+                <h2 id="achievements" tabindex="-1" class="scroll-mt-20 text-base font-semibold">
+                    시즌 칭호
+                </h2>
+                {#if data.achievements.length}
+                    <Button
+                        variant="secondary"
+                        class="min-h-11 px-3 text-ui"
+                        onclick={() => (rankingOpen = true)}>칭호별 순위</Button
+                    >
+                {/if}
+            </div>
+            <div class="p-3">
+                {#if data.achievements.length}
+                    <AchievementCarousel
+                        items={data.achievements}
+                        bind:current={() => achievementIndex, selectAchievement}
+                    />
+                {:else}
+                    <SectionState state="empty" message="이 시즌에는 아직 칭호 보유자가 없어요" />
+                {/if}
+            </div>
+        </section>
     {/if}
 </div>
 

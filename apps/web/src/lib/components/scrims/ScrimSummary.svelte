@@ -32,15 +32,10 @@
             scrim.canManage && scrim.formationMethod && formationMethodLabel(scrim.formationMethod)
         ].filter((item): item is string => Boolean(item))
     );
-
-    function reason(item: NavItem) {
-        if (!item.disabled) return '';
-        return item.label === '팀 편성' ? '편성 방식 미정' : '종료 후';
-    }
 </script>
 
 {#snippet stepLabel(item: NavItem, number: number, hint: string)}
-    <span class="flex min-w-0 items-center gap-2">
+    <span class={['flex min-w-0 items-center gap-2', item.current && action && 'max-md:min-h-10']}>
         <span
             class={[
                 'grid size-[26px] shrink-0 place-items-center rounded-[5px] border font-brand text-base font-bold',
@@ -101,10 +96,13 @@
                         aria-disabled={item.disabled || undefined}
                         aria-current={item.current ? 'page' : undefined}
                     >
-                        {@render stepLabel(item, index + 1, reason(item))}
+                        {@render stepLabel(item, index + 1, item.disabledReason ?? '')}
                     </span>
                 {:else if item.current && !item.parent}
-                    <div class={[base, 'bg-selected text-ink']} aria-current="page">
+                    <div
+                        class={[base, 'bg-selected text-ink', action && 'max-md:content-start']}
+                        aria-current="page"
+                    >
                         <span
                             aria-hidden="true"
                             class="phase-line absolute inset-x-0 bottom-0 h-0.5 origin-left bg-nexus"

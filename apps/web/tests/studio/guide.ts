@@ -103,7 +103,7 @@ async function recruit(page: Page, dir: string) {
     await shot.click(mine.getByRole('button', { name: '신청하기' }));
     const edit = mine.getByRole('button', { name: '수정', exact: true });
     await edit.waitFor();
-    await shot.frame(1240, true);
+    await shot.frame(1240);
     await shot.click(edit);
     const dialog = page.getByRole('dialog', { name: '신청 수정' });
     await dialog.waitFor();
@@ -113,16 +113,22 @@ async function recruit(page: Page, dir: string) {
         await shot.frame(320);
     }
     await shot.frame(800);
+    const primary = dialog.getByRole('combobox', { name: '주 포지션' });
+    await primary.press('End');
+    assert.equal(await primary.inputValue(), 'mid');
+    await shot.frame(1200, true);
     await shot.click(dialog.getByRole('button', { name: '저장' }));
     await dialog.waitFor({ state: 'hidden' });
-    await mine.getByText('미드', { exact: true }).waitFor();
+    await mine.getByTitle('주 포지션: 미드').waitFor();
     await shot.finish();
 }
 
 async function formation(page: Page, dir: string) {
-    const board = await bounds(page.getByRole('region', { name: '수동 편성' }));
-    // 선택 안내가 한 줄 추가된 상태에서도 양 팀의 탑과 정글 자리가 모두 들어온다.
-    const shot = recorder(page, dir, 'formation', { ...board, height: 532 });
+    const region = page.getByRole('region', { name: '수동 편성' });
+    const board = await bounds(region);
+    // 미배정 명단과 양 팀의 다섯 자리까지 담고 아래쪽 확정 도구는 제외한다.
+    const footer = await bounds(region.locator('footer'));
+    const shot = recorder(page, dir, 'formation', { ...board, height: Math.ceil(footer.y - board.y) });
     const top = page.getByRole('group', { name: '1팀 탑 자리', exact: true });
     const name = '달빛소나타';
     await shot.frame(1000);
@@ -176,7 +182,7 @@ async function match(page: Page, dir: string, scenario: Scenario) {
     await shot.frame(1120);
     await shot.click(upload);
     const dialog = page.getByRole('dialog', { name: 'ROFL 업로드', exact: true });
-    await dialog.getByRole('checkbox').waitFor();
+    await dialog.getByRole('button', { name: 'ROFL 선택' }).waitFor();
     await shot.frame(1120);
     const picker = page.waitForEvent('filechooser');
     await shot.click(dialog.getByRole('button', { name: 'ROFL 선택' }));

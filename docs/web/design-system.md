@@ -14,6 +14,8 @@
 
 서비스 이름은 `SERVICE_NAME`, 워드마크는 `font-brand`를 사용한다. 본문·메뉴는 Noto Sans KR이며 숫자의 자릿수 폭은 고정한다. 두 테마는 같은 의미의 토큰을 공유한다. [theme.ts](../../apps/web/src/lib/ui/theme.ts)가 `html[data-mode]`와 `theme-mode` 저장값을 맞춘다. [app.html](../../apps/web/src/app.html)은 다크를 기본으로 쓰고 저장된 선택을 첫 페인트 전에 복원한다.
 
+서버 홈의 시즌 칭호·서버 순위·내전 현황은 같은 구역 제목(1rem, 700)을 사용한다. 나란히 놓인 순위와 현황은 제목과 조작을 같은 높이의 패널 머리에 둔다.
+
 ## 컴포넌트 선택표
 
 별도 UI 라이브러리나 두 번째 컴포넌트 세트를 추가하지 않는다. 아래 이름은 [공통 컴포넌트](../../apps/web/src/lib/components/common/) 기준이다.
@@ -26,6 +28,8 @@
 | 상태·목록 | `StatusTag`, `SectionState`, `Skeleton`, `Spinner`, `LinkCell` |
 | 목록 조작 | `SelectionTabs`, `SeasonSelector`, `PageNav` |
 | 사용자·포지션 | `PlayerFace`, `PlayerName`, `AvatarStack`, `PositionIcon`. [scrims](../../apps/web/src/lib/components/scrims/)의 `PositionChips`는 참가자별 희망 포지션, `LaneMatrix`는 소개 화면 체험의 분포를 표시한다. |
+
+희망 포지션의 첫 칩은 주 포지션임을 테두리와 접근 가능한 이름으로 구분한다. 편성·라인업처럼 자리가 좁을 때는 `PositionChips`의 `compact`로 주 포지션 윤곽을 유지한 아이콘을 표시하고 각 포지션 이름을 툴팁과 보조기기에 제공한다.
 
 선수를 나타내는 사진은 `PlayerFace`에 Discord 전역 아바타를 전달한다. 공개 프로필에 커스텀 사진이 없으면 Discord 기본 아바타를 사용한다. 비공개·탈퇴·삭제 사용자에게는 사진 URL을 전달하지 않으며, 이미지 로드에 실패하면 표시 이름의 첫 글자를 사용한다. 챔피언 초상화는 챔피언을 나타낼 때만 사용한다.
 

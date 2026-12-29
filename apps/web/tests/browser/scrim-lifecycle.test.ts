@@ -86,6 +86,9 @@ for (const width of [1440, 390])
 
                 await page.goto(f.url + preparingPath);
                 await page.getByRole('heading', { level: 1 }).waitFor();
+                const stages = page.getByRole('navigation', { name: '내전 단계' });
+                await stages.getByText('편성 확정 후').waitFor();
+                await stages.getByText('종료 후').waitFor();
                 await page.waitForTimeout(700);
                 const cancelled = await menu(page, '내전 취소');
                 await assertLayout('cancel-confirm');
@@ -98,6 +101,7 @@ for (const width of [1440, 390])
                 );
                 await confirm(page, 'cancel', '내전 취소');
                 await page.getByText('취소', { exact: true }).first().waitFor();
+                assert.equal(await stages.locator('[aria-disabled=true]').getByText('취소됨').count(), 2);
                 await page.getByRole('button', { name: '운영 메뉴', exact: true }).click();
                 await page.getByRole('menuitem', { name: '내전 취소 복구', exact: true }).waitFor();
                 await assertLayout('cancelled-restore-menu');
@@ -107,6 +111,8 @@ for (const width of [1440, 390])
                 await confirm(page, 'endEarly', '중도 종료');
                 await page.goto(f.url + preparingPath + '/result');
                 await page.getByText('대진을 만들기 전에 내전이 중도 종료됐어요.', { exact: true }).waitFor();
+                await stages.locator('[aria-disabled=true]').getByText('결과에서 확인').waitFor();
+                await stages.locator('[aria-current=page]').getByText('결과', { exact: true }).waitFor();
                 await assertLayout('preparing-ended-result');
                 await page.goto(f.url + preparingPath);
                 await confirm(page, 'revert', '팀 편성으로 되돌리기');

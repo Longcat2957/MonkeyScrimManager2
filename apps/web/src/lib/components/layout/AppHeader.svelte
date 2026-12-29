@@ -67,7 +67,7 @@
     const guild = $derived(page.data.guild ?? null);
     const pathname = $derived(page.url.pathname);
     const returnTo = $derived(pathname + page.url.search + (browser ? page.url.hash : ''));
-    const guildItems = $derived(guild ? guildNavItems(guild, pathname) : []);
+    const guildItems = $derived(guild ? guildNavItems(guild, pathname, page.data.match?.status) : []);
 
     const guildActions = $derived(
         guilds.length
