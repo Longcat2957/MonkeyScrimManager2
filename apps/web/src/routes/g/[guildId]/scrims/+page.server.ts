@@ -43,8 +43,7 @@ export const load: PageServerLoad = async ({ parent, params, url, locals }) => {
                 page,
                 pageSize: PAGE_SIZE,
                 statusFilter,
-                includeCancelled,
-                can: { createScrim: guild.isAdmin }
+                includeCancelled
             };
         } catch (cause) {
             routeError(cause);
@@ -63,7 +62,7 @@ export const load: PageServerLoad = async ({ parent, params, url, locals }) => {
         pageSize: PAGE_SIZE,
         statusFilter,
         includeCancelled,
-        can: { createScrim: guild.isAdmin }
+        can: { createScrim: true }
     };
 };
 
@@ -83,8 +82,6 @@ const pageActions: Actions = {
             }
         }
         requireDev();
-        if (!findMockGuild(params.guildId)?.isAdmin)
-            return fail(403, { message: '내전을 만들 권한이 없어요' });
         try {
             const input = readScrimSettingsForm(await request.formData());
             const settings = validateSettings(parseScrimSettings(input));

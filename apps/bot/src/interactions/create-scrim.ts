@@ -219,7 +219,7 @@ function creationNotice(message: string, button: ButtonBuilder) {
 }
 
 function createdReply(form: ScrimCreationForm, origin: URL) {
-    const { scrimId, publication } = form.result!;
+    const { scrimId, isAdmin, publication } = form.result!;
     const links = linkRow('웹에서 내전 보기', scrimUrl(origin, form.guildId, scrimId));
     let status: string;
     switch (publication?.state) {
@@ -235,6 +235,10 @@ function createdReply(form: ScrimCreationForm, origin: URL) {
             );
             break;
         case 'unconfigured':
+            if (!isAdmin) {
+                status = '모집 채널이 없어 게시하지 않았어요. 운영자에게 모집 채널 설정을 요청해 주세요.';
+                break;
+            }
             status =
                 '모집 채널이 없어 게시하지 않았어요. 서버 관리에서 채널을 지정하면 이 내전도 자동으로 게시돼요.';
             links.addComponents(
@@ -245,10 +249,14 @@ function createdReply(form: ScrimCreationForm, origin: URL) {
             );
             break;
         case 'blocked':
-            status = `<#${publication.channelId}> 게시에 실패했어요. /게시복구에서 원인을 확인해 주세요.`;
+            status = isAdmin
+                ? `<#${publication.channelId}> 게시에 실패했어요. /게시복구에서 원인을 확인해 주세요.`
+                : '모집 글 게시에 실패했어요. 운영자에게 게시 복구를 요청해 주세요.';
             break;
         case 'uncertain':
-            status = `<#${publication.channelId}>에 글이 있는지 확인한 뒤 /게시복구에서 처리해 주세요.`;
+            status = isAdmin
+                ? `<#${publication.channelId}>에 글이 있는지 확인한 뒤 /게시복구에서 처리해 주세요.`
+                : '모집 글이 게시됐는지 확인할 수 없어요. 운영자에게 확인을 요청해 주세요.';
             break;
         case 'queued':
             status = `<#${publication.channelId}>에 게시를 예약했어요.`;
@@ -291,11 +299,10 @@ async function createOrCheck(form: ScrimCreationForm, api: BotApi, origin: URL) 
             return creationNotice(error.message, creationButton(form, 'edit', '입력 수정'));
         }
         if (error instanceof BotApiError && error.status < 500 && error.status !== 429) {
-            if (error.status === 403)
-                return notice('서버 운영자 권한이 필요해요. 운영자에게 모집을 요청해 주세요.');
+            if (error.code === 'NOT_FOUND') return notice('현재 서버 멤버만 내전 모집을 만들 수 있어요.');
             if (error.code === 'CONFLICT' && error.message.includes('시즌'))
                 return notice(
-                    '활성 시즌이 없어요. 첫 사용이면 /초기설정을 실행하고, 기존 서버라면 /시즌에서 확인해 주세요.'
+                    '활성 시즌이 없어요. 서버 운영자가 /초기설정 또는 /시즌에서 시즌을 시작해야 해요.'
                 );
             return notice(error.message);
         }

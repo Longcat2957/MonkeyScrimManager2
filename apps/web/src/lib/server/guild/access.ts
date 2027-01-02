@@ -100,18 +100,21 @@ export async function refreshGuildViewAccess(
     }
 }
 
+export type GuildView = GuildContext & { isMember: boolean };
+
 /** 공개 열람은 Discord 로그인이나 외부 API 가용성에 의존하지 않는다. */
 export async function assertGuildView(
     db: Database | Transaction,
     actor: Actor | null,
     guildId: string
-): Promise<GuildContext> {
+): Promise<GuildView> {
     if (!isDiscordId(guildId)) throw new DomainError('NOT_FOUND', '서버를 찾을 수 없어요');
     const guild = await db.query.guilds.findFirst({
         where: and(eq(guilds.id, guildId), eq(guilds.isActive, true))
     });
     if (!guild) throw new DomainError('NOT_FOUND', '서버를 찾을 수 없어요');
     noteVerifiedGuild(guild.id);
+    let isMember = false;
     let isAdmin = false;
     if (actor) {
         const [membership] = await db
@@ -132,8 +135,9 @@ export async function assertGuildView(
                 )
             )
             .limit(1);
-        // 화면에 보여 주는 운영 기능의 힌트이며, 쓰기는 항상 실시간 권한 검사와 트랜잭션 검사를 거친다.
+        // 화면에 보여 주는 기능의 힌트이며, 쓰기는 항상 실시간 권한 검사와 트랜잭션 검사를 거친다.
         if (membership?.syncedAt && Date.now() - membership.syncedAt.getTime() <= 60_000) {
+            isMember = true;
             isAdmin =
                 membership.manageGuild ||
                 (membership.operatorRoleId !== null &&
@@ -141,7 +145,7 @@ export async function assertGuildView(
                     membership.roleIds.includes(membership.operatorRoleId));
         }
     }
-    return { id: guild.id, name: guild.name, isAdmin };
+    return { id: guild.id, name: guild.name, isMember, isAdmin };
 }
 
 export async function requireGuildView(

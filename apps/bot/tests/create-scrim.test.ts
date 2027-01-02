@@ -91,7 +91,7 @@ test('한국 시각 23:45에 연 새 모집은 다음 날 00:15를 표시하고 
         {
             createScrim: async (_guild: string, input: BotCreateScrimInput) => {
                 calls.push(input);
-                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
+                return { scrimId: SCRIM, isAdmin: true, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -140,7 +140,7 @@ test('모달 제출은 KST·선택을 변환하고 최초 명령의 멱등 키�
         {
             createScrim: async (guild: string, input: BotCreateScrimInput) => {
                 calls.push({ guild, input });
-                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
+                return { scrimId: SCRIM, isAdmin: true, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -186,7 +186,7 @@ test('입력 오류는 수정하고 응답 유실은 입력을 잠근 뒤 최초
                 calls.push(input);
                 if (calls.length === 1)
                     throw new BotApiError(503, 'API_UNAVAILABLE', '잠시 후 다시 시도해 주세요.');
-                return { scrimId: SCRIM, publication: { state: 'unconfigured' } };
+                return { scrimId: SCRIM, isAdmin: true, publication: { state: 'unconfigured' } };
             }
         } as BotApi,
         origin
@@ -255,6 +255,7 @@ test('게시 예약 이후 같은 생성 요청으로 게시 완료를 확인하
                 calls.push(input);
                 return {
                     scrimId: SCRIM,
+                    isAdmin: false,
                     publication:
                         calls.length === 1
                             ? { state: 'queued', channelId }
@@ -281,15 +282,37 @@ test('게시 예약 이후 같은 생성 요청으로 게시 완료를 확인하
     );
 });
 
-test('운영자 권한과 시즌 오류는 입력 수정을 권하지 않는다', async () => {
-    for (const status of [403, 409]) {
+test('일반 멤버는 게시 문제가 생기면 관리 메뉴 대신 운영자에게 요청하고 게시 상태를 확인할 수 있다', async () => {
+    for (const state of ['unconfigured', 'blocked', 'uncertain'] as const) {
+        const handler = createInteractionHandler(
+            {
+                createScrim: async () => ({
+                    scrimId: SCRIM,
+                    isAdmin: false,
+                    publication: { state, channelId: '970000000000000099' }
+                })
+            } as unknown as BotApi,
+            origin
+        );
+        const command = interaction('command');
+        await handler(command.value);
+        const submit = interaction('modal', command.modals[0]!.data.custom_id!);
+        await handler(submit.value);
+        const reply = JSON.stringify(submit.replies);
+        assert.match(reply, /내전을 만들었어요.*운영자에게.*게시 상태 확인/);
+        assert.doesNotMatch(reply, /서버 관리|\/admin|\/게시복구/);
+    }
+});
+
+test('서버 소속과 시즌 오류는 입력 수정을 권하지 않는다', async () => {
+    for (const status of [404, 409]) {
         const handler = createInteractionHandler(
             {
                 createScrim: async () => {
                     throw new BotApiError(
                         status,
-                        status === 403 ? 'FORBIDDEN' : 'CONFLICT',
-                        '활성 시즌이 없어요'
+                        status === 404 ? 'NOT_FOUND' : 'CONFLICT',
+                        status === 404 ? '서버를 찾을 수 없어요' : '활성 시즌이 없어요'
                     );
                 }
             } as unknown as BotApi,
@@ -299,7 +322,7 @@ test('운영자 권한과 시즌 오류는 입력 수정을 권하지 않는다'
         await handler(command.value);
         const submit = interaction('modal', command.modals[0]!.data.custom_id!);
         await handler(submit.value);
-        assert.match(JSON.stringify(submit.replies), status === 403 ? /운영자 권한/ : /초기설정/);
+        assert.match(JSON.stringify(submit.replies), status === 404 ? /서버 멤버/ : /운영자.*초기설정/);
         assert.doesNotMatch(JSON.stringify(submit.replies), /입력 수정|생성 결과 확인/);
     }
 });

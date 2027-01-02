@@ -87,7 +87,9 @@ test('화면 권한 갱신의 Discord 장애는 공개 열람을 막거나 오�
             }
         }
     });
-    assert.equal((await assertGuildView(f.db, f.owner, f.ids.guild)).isAdmin, false);
+    const view = await assertGuildView(f.db, f.owner, f.ids.guild);
+    assert.equal(view.isMember, false);
+    assert.equal(view.isAdmin, false);
     assert.deepEqual(await f.db.select().from(schema.guildMembers), before);
     await assert.rejects(
         refreshGuildViewAccess(f.owner, f.ids.guild, {

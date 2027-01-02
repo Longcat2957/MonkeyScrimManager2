@@ -127,7 +127,7 @@ export async function createBotScrim(
     requireGuildId(guildId);
     const actor = botActor(input.actorId);
     const settings = validateSettings(input);
-    await requireGuildAdmin(actor, guildId, { ...access, db });
+    const { isAdmin } = await requireGuildMember(actor, guildId, { ...access, db });
     // 기존 생성 함수의 UUID 멱등키도 동일한 interaction에 고정한다.
     const hex = createHash('sha256')
         .update('discord:' + input.interactionId)
@@ -142,7 +142,7 @@ export async function createBotScrim(
             })
         );
         // 생성 결과는 고정하되 게시 상태는 같은 요청을 확인할 때마다 최신 작업에서 읽는다.
-        return { scrimId, publication: await recruitmentPublication(tx, guildId, scrimId) };
+        return { scrimId, isAdmin, publication: await recruitmentPublication(tx, guildId, scrimId) };
     });
 }
 

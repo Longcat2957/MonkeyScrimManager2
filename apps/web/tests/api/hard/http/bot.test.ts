@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eq } from 'drizzle-orm';
 import type {
+    BotCreateScrimResult,
     BotManualRegistrationContext,
     BotManualRegistrationResult,
     BotRegistrationContext
@@ -151,10 +152,13 @@ test('HTTP 봇: 초기 설정은 실제 관리자만 실행하며 첫 시즌을 
     assert.equal(seasons[0]!.endedAt, null);
 });
 
-test('HTTP 봇: 모집 생성은 현재 관리자와 활성 시즌을 요구하고 동일 요청을 재사용한다', async (t) => {
+test('HTTP 봇: 서버 멤버는 활성 시즌에 모집을 열 수 있지만 운영 권한은 얻지 않는다', async (t) => {
     const f = await createHttpFixture(t);
+    await f.db
+        .insert(schema.guildDiscordSettings)
+        .values({ guildId: HTTP_IDS.guild, recruitmentChannelId: HTTP_IDS.channel });
     const input = {
-        actorId: HTTP_IDS.manager,
+        actorId: HTTP_IDS.member,
         interactionId: interactionId(),
         title: '단일 모집',
         scheduledAt: null,
@@ -165,17 +169,33 @@ test('HTTP 봇: 모집 생성은 현재 관리자와 활성 시즌을 요구하�
     const path = guildPath() + '/scrims';
     const unsupported = await requestBot(f, path, 'POST', { ...input, teamCount: 3 });
     assert.equal(unsupported.status, 400);
-    const denied = await requestBot(f, path, 'POST', { ...input, actorId: HTTP_IDS.member });
-    assert.equal(denied.status, 403);
+    for (const actorId of [HTTP_IDS.outsider, HTTP_IDS.bot]) {
+        const denied = await requestBot(f, path, 'POST', { ...input, actorId });
+        assert.equal(denied.status, 404);
+    }
     const noSeason = await requestBot(f, guildPath(HTTP_IDS.otherGuild) + '/scrims', 'POST', {
         ...input,
         interactionId: interactionId()
     });
     assert.equal(noSeason.status, 409);
-    const first = await success<{ scrimId: string }>(await requestBot(f, path, 'POST', input));
-    const replay = await success<{ scrimId: string }>(await requestBot(f, path, 'POST', input));
-    assert.equal(replay.scrimId, first.scrimId);
-    assert.equal((await f.db.select().from(schema.scrims)).length, 1);
+    const first = await success<BotCreateScrimResult>(await requestBot(f, path, 'POST', input));
+    assert.equal(first.isAdmin, false);
+    assert.deepEqual(first.publication, { state: 'queued', channelId: HTTP_IDS.channel });
+    const replay = await success<BotCreateScrimResult>(await requestBot(f, path, 'POST', input));
+    assert.deepEqual(replay, first);
+    const rows = await f.db.select().from(schema.scrims);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.createdByUserId, HTTP_IDS.member);
+    const member = await f.session(input.actorId);
+    assertAction(
+        await f.action(
+            `/g/${HTTP_IDS.guild}/scrims/${first.scrimId}`,
+            'advance',
+            { expectedRevision: String(rows[0]!.revision), key: 'close' },
+            member.cookie
+        ),
+        403
+    );
     const conflict = await requestBot(f, path, 'POST', { ...input, title: '같은 요청의 다른 내용' });
     assert.equal(conflict.status, 409);
 });

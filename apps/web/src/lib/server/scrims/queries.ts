@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
-import type { GuildContext, NextScrim } from '../../features/guild/types.ts';
+import type { NextScrim } from '../../features/guild/types.ts';
 import { playCapacity, registrationCapacity } from '../../features/scrims/settings.ts';
 import type {
     MyRegistration,
@@ -26,7 +26,7 @@ import {
     scrims
 } from '../db/schema.ts';
 import { DomainError } from '../errors.ts';
-import { assertGuildView } from '../guild/access.ts';
+import { assertGuildView, type GuildView } from '../guild/access.ts';
 import { settingsFromRow, type ScrimAccessDependencies } from './service.ts';
 import { requireUuid } from './validation.ts';
 
@@ -42,7 +42,7 @@ export async function readGuild<T>(
     db: Database,
     actor: Actor | null,
     guildId: string,
-    read: (tx: Transaction, user: Actor | null, guild: GuildContext) => Promise<T>,
+    read: (tx: Transaction, user: Actor | null, guild: GuildView) => Promise<T>,
     _access?: ScrimAccessDependencies
 ): Promise<T> {
     // 권한과 조회 대상 모두 같은 읽기 전용 스냅샷에서 확인한다.
@@ -169,7 +169,7 @@ export async function listScrims(
         db,
         actor,
         guildId,
-        async (tx, user) => {
+        async (tx, user, guild) => {
             const totals = await tx
                 .select({ status: scrims.status, value: count() })
                 .from(scrims)
@@ -207,7 +207,8 @@ export async function listScrims(
                 scrims: await listItems(tx, rows, user),
                 total: counts[options.status],
                 counts,
-                hasScrims: totals.length > 0
+                hasScrims: totals.length > 0,
+                can: { createScrim: guild.isMember }
             };
         },
         access

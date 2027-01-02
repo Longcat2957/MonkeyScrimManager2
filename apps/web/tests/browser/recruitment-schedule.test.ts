@@ -4,6 +4,21 @@ import { publicationData } from '../../src/lib/server/discord/publication-data.t
 import { HTTP_IDS } from '../api/support/http.ts';
 import { createBrowserFixture } from './support/browser.ts';
 
+test('일반 멤버는 모바일에서 모집을 열고 운영 메뉴 없이 참가자로 상세 화면을 본다', async (t) => {
+    const { page, url } = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.member });
+    const list = url + `/g/${HTTP_IDS.guild}/scrims`;
+    await page.goto(list);
+    await page.getByRole('button', { name: '모집 만들기', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: '모집 만들기', exact: true });
+    const title = '멤버가 연 주말 내전';
+    await dialog.getByLabel('제목', { exact: true }).fill(title);
+    await dialog.getByRole('button', { name: '만들기', exact: true }).click();
+    await page.waitForURL(`${list}/*`);
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await page.getByRole('button', { name: '신청하기' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '운영 메뉴' }).count(), 0);
+});
+
 test('새 모집의 한국 시각·설정 변경·명시적인 미정을 웹과 Discord에 같은 값으로 전달한다', async (t) => {
     const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
     const { page } = f;

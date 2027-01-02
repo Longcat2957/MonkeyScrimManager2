@@ -249,9 +249,14 @@ test('생성 재요청은 동일 내전을 반환하고 별도 연결에서도 �
         assert.equal(saved.rowCount, 1);
         assert.equal(saved.rows[0].id, scrimId);
         assert.equal(saved.rows[0].mmr_season_id, f.season.id);
+        const member = f.actors[2]!;
+        const memberScrimId = await createScrim(f.db, member, f.guildId, input, f.access);
+        assert.notEqual(memberScrimId, scrimId);
+        const detail = await getScrimDetail(f.db, member, f.guildId, memberScrimId, f.access);
+        assert.equal(detail?.scrim.canManage, false);
         await assert.rejects(
-            createScrim(f.db, f.viewer, f.guildId, { ...input, requestId: randomUUID() }, f.access),
-            errorCode('FORBIDDEN')
+            createScrim(f.db, member, f.otherGuildId, { ...input, requestId: randomUUID() }, f.access),
+            errorCode('NOT_FOUND')
         );
     } finally {
         observer.release();
@@ -310,7 +315,10 @@ test('공개 조회는 본인 신청과 운영 권한을 다른 실행자에게 
         errorCode('FORBIDDEN')
     );
     assert.equal(await getScrim(f.db, null, f.otherGuildId, f.scrimId), null);
-    const list = await listScrims(f.db, null, f.guildId, { status: 'recruit', page: 1, pageSize: 20 });
+    const options = { status: 'recruit', page: 1, pageSize: 20 } as const;
+    const list = await listScrims(f.db, null, f.guildId, options);
+    assert.equal(list.can.createScrim, false);
+    assert.equal((await listScrims(f.db, f.viewer, f.otherGuildId, options)).can.createScrim, false);
     assert.equal(list.total, 1);
     assert.equal(list.scrims[0]?.registered, 1);
     const active = await listActiveScrims(f.db, null, f.guildId);

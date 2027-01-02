@@ -322,7 +322,7 @@ export async function createScrim(
     const user = requireUser(actor);
     const settings = validateSettings(input);
     const requestId = requireUuid(input.requestId, '요청');
-    await requireGuildAdmin(user, guildId, { ...access, db });
+    await requireGuildMember(user, guildId, { ...access, db });
     return db.transaction((tx) => createScrimInTransaction(tx, user, guildId, settings, requestId));
 }
 
@@ -334,7 +334,7 @@ export async function createScrimInTransaction(
     requestId: string
 ): Promise<string> {
     await tx.select({ id: users.id }).from(users).where(eq(users.id, user.userId)).for('no key update');
-    await assertGuildAccess(tx, user, guildId, true);
+    await assertGuildAccess(tx, user, guildId);
     const [existing] = await tx
         .select({ id: scrims.id, guildId: scrims.guildId })
         .from(scrims)

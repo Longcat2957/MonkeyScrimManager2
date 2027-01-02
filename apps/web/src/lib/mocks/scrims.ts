@@ -16,7 +16,7 @@ import type {
 } from '#lib/features/scrims/types.ts';
 import { mockAvatarUrl } from './avatar.ts';
 import { mockLatency } from './latency.ts';
-import { mockUser } from './session.ts';
+import { findMockGuild, mockUser } from './session.ts';
 import { mockPlayers } from './ranking.ts';
 import { mockScrimPlayers } from './scrim-players.ts';
 import {
@@ -551,7 +551,7 @@ export async function createMockScrim(guildId: string, settings: ScrimSettings) 
         guildId,
         id,
         status: 'recruit',
-        canManage: true,
+        canManage: findMockGuild(guildId)?.isAdmin ?? false,
         createdAt: new Date().toISOString(),
         participants: []
     });

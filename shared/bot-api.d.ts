@@ -154,6 +154,7 @@ export interface BotPublicationResult {
 
 export interface BotCreateScrimResult {
     scrimId: string;
+    isAdmin: boolean;
     publication:
         | { state: 'unconfigured' | 'inactive' }
         | { state: 'queued' | 'blocked' | 'uncertain'; channelId: string }

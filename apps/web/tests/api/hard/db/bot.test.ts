@@ -257,6 +257,7 @@ test('봇 모집 생성은 재전송에 같은 내전을 반환하고 같은 int
     const first = await createBotScrim(f.db, f.ids.guild, input, f.dependencies);
     const replay = await createBotScrim(f.db, f.ids.guild, input, f.dependencies);
     assert.equal(replay.scrimId, first.scrimId);
+    assert.equal(first.isAdmin, true);
     assert.deepEqual(first.publication, { state: 'unconfigured' });
     await setGuildDiscordSetting(
         f.db,

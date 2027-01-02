@@ -94,13 +94,14 @@ test('HTTP: form action은 유효한 입력이어도 비로그인 조작을 거�
     assert.equal(f.upstreamCalls.length, 0);
 });
 
-test('HTTP: 관리자 모집 생성은 멱등이며 일반 멤버·잘못된 입력·교차 출처 요청은 저장하지 않는다', async (t) => {
+test('HTTP: 멤버의 모집 생성은 멱등이며 비소속자·잘못된 입력·교차 출처 요청은 저장하지 않는다', async (t) => {
     const f = await createHttpFixture(t);
     const admin = await f.session(HTTP_IDS.manager);
     const member = await f.session(HTTP_IDS.member);
+    const outsider = await f.session(HTTP_IDS.outsider);
     const path = guildPath + '/scrims';
     const input = { ...settings, requestId: randomUUID() };
-    assertAction(await f.action(path, 'create', input, member.cookie), 403);
+    assertAction(await f.action(path, 'create', input, outsider.cookie), 404);
     assertAction(await f.action(path, 'create', { ...input, title: '' }, admin.cookie), 400);
     const crossSite = await f.request(path + '?/create', {
         method: 'POST',
@@ -109,13 +110,23 @@ test('HTTP: 관리자 모집 생성은 멱등이며 일반 멤버·잘못된 입
     });
     assert.equal(crossSite.status, 403);
     assert.equal((await f.db.select().from(schema.scrims)).length, 0);
-    assertAction(await f.action(path, 'create', input, admin.cookie), 200);
-    assertAction(await f.action(path, 'create', input, admin.cookie), 200);
+    assertAction(await f.action(path, 'create', input, member.cookie), 200);
+    assertAction(await f.action(path, 'create', input, member.cookie), 200);
     const rows = await f.db.select().from(schema.scrims);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0]!.title, settings.title);
-    assert.equal(rows[0]!.mmrSeasonId, f.season.id);
     const scrim = rows[0]!;
+    assert.equal(scrim.title, settings.title);
+    assert.equal(scrim.mmrSeasonId, f.season.id);
+    assert.equal(scrim.createdByUserId, HTTP_IDS.member);
+    assertAction(
+        await f.action(
+            path + '/' + scrim.id,
+            'advance',
+            { expectedRevision: String(scrim.revision), key: 'close' },
+            member.cookie
+        ),
+        403
+    );
     for (const [revision, reason] of [
         [scrim.revision + 1, 'REVISION_MISMATCH'],
         [scrim.revision, 'SELECTED_COUNT_MISMATCH']

@@ -67,7 +67,9 @@ test('등록할 명령은 Discord가 검증하는 빌더 계약을 만족한다'
     );
     assert.ok(values.every((value) => value.contexts?.length === 1));
     for (const command of values) {
-        assert.match(command.description, command.name === '내전목록' ? /웹에서/ : /운영자용/);
+        if (command.name === '내전목록' || command.name === '내전모집')
+            assert.doesNotMatch(command.description, /운영자용/);
+        else assert.match(command.description, /운영자용/);
         assert.equal(command.default_member_permissions, undefined);
     }
     assert.deepEqual(values.find((value) => value.name === '내전모집')?.options, []);
