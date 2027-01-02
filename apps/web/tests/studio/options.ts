@@ -132,7 +132,9 @@ export function parseOptions(args: string[]) {
     if (v.duration !== undefined && (command !== 'video' || pinball))
         throw new Error('일반 영상에서만 녹화 시간을 지정합니다. 핀볼은 완주까지 녹화합니다.');
     if (v['full-page'] && command === 'video') throw new Error('영상은 뷰포트만 녹화합니다.');
-    const duration = Number(v.duration ?? (scene === 'auction-motion' ? 6 : 4));
+    const duration = Number(
+        v.duration ?? (scene === 'auction-motion' ? Math.ceil(motion.duration / 1000) + 1 : 4)
+    );
     if (!Number.isFinite(duration) || duration <= 0 || duration > 120)
         throw new Error('영상 길이는 0초 초과 120초 이하로 지정해 주세요.');
     const check = command === 'check';

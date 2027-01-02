@@ -1023,7 +1023,9 @@ test('카피바라 호명은 온천에서 선수 카드를 공개하고 첫 입�
 
 for (const { motion, title, vow } of [
     { motion: 'monkey-king', title: '원숭이의 왕', vow: '하늘도 나를 막을 수 없다.' },
-    { motion: 'diamond-king', title: '다이아의 왕', vow: '이 위로는 갈 수 없다.' }
+    { motion: 'diamond-king', title: '다이아의 왕', vow: '추락이 아니다. 강림이다.' },
+    { motion: 'woody', title: '우디', vow: '흔들릴 뿐, 물러서진 않는다.' },
+    { motion: 'mejend', title: '메전드', vow: '메소로 주문좀 하겠습니다' }
 ] as const) {
     test(`${title} 연출은 호명된 선수를 공개하고 종료 후 9초부터 입찰 시간을 센다`, async (t) => {
         const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
@@ -1040,9 +1042,10 @@ for (const { motion, title, vow } of [
         await next.click();
         await stage.waitFor();
         assert.deepEqual(await stage.boundingBox(), { x: 0, y: 0, ...page.viewportSize() });
+        const seconds = motion === 'mejend' ? 8 : 5;
         assert.equal(
             await stage.evaluate((node) => node.getAnimations()[0]!.effect!.getTiming().duration),
-            5000
+            seconds * 1000
         );
         await stage.locator('strong').waitFor();
         assert.equal(
@@ -1051,6 +1054,26 @@ for (const { motion, title, vow } of [
         );
         assert.equal(await stage.getByText(title, { exact: true }).count(), 1);
         assert.equal(await stage.getByText(vow, { exact: true }).count(), 1);
+        const video = stage.locator('video');
+        assert.ok(await video.evaluate((v: HTMLVideoElement) => v.muted && !v.paused && v.videoWidth > 0));
+        const name = stage.locator('strong');
+        // checkVisibility는 최상위 레이어 밖에서 숨긴 매물까지 검사하므로 팝오버 안의 불투명도만 비교한다.
+        const opacity = (selector: string) =>
+            stage.locator(selector).evaluate((el) => getComputedStyle(el).opacity);
+        assert.equal(await opacity('.featured'), '0');
+        assert.equal(await video.evaluate((el: HTMLVideoElement) => el.duration), seconds);
+        if (motion === 'mejend') {
+            await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) >= 5);
+            assert.equal(await opacity('.featured'), '0');
+            assert.equal(await card.getByRole('progressbar').getAttribute('aria-valuenow'), '9');
+        }
+        await page.waitForFunction(
+            (time) => (document.querySelector('video')?.currentTime ?? 0) >= time,
+            seconds - 1
+        );
+        assert.equal(await opacity('.featured'), '1');
+        assert.equal(await opacity('.caption'), '1');
+        assert.ok((await name.boundingBox())!.x > page.viewportSize()!.width / 2);
         await card.getByText('9초', { exact: true }).waitFor();
         await stage.waitFor({ state: 'detached' });
         assert.equal(await card.getByText(title, { exact: true }).count(), 0);
@@ -1062,6 +1085,27 @@ for (const { motion, title, vow } of [
         await next.click();
         await stage.waitFor();
         await assertNoOverflow(page, `${title} 호명`);
+        if (motion === 'woody' || motion === 'mejend') {
+            const reveal = await stage.evaluate(
+                (node, times) => {
+                    const animations = node.getAnimations({ subtree: true });
+                    for (const animation of animations) animation.pause();
+                    return times.map((time) => {
+                        for (const animation of animations) animation.currentTime = time;
+                        return ['.featured', '.portrait', '.caption'].map(
+                            (selector) => getComputedStyle(node.querySelector(selector)!).opacity !== '0'
+                        );
+                    });
+                },
+                motion === 'woody' ? [3400, 3600, 4000] : [6500, 7000]
+            );
+            assert.deepEqual(reveal, [
+                ...(motion === 'woody' ? [[true, false, false]] : []),
+                [true, true, false],
+                [true, true, true]
+            ]);
+            assert.ok((await name.boundingBox())!.y > page.viewportSize()!.height / 2);
+        }
         await page.keyboard.press('Escape');
         await stage.waitFor({ state: 'detached', timeout: 1000 });
         await card.getByText('9초', { exact: true }).waitFor();
@@ -1071,6 +1115,26 @@ for (const { motion, title, vow } of [
         await next.click();
         await card.waitFor();
         assert.equal(await card.locator('[popover]').count(), 0);
+        assert.deepEqual(f.errors, []);
+    });
+
+    test(`${title} 영상을 불러오지 못하면 매물과 입찰 시간을 바로 표시한다`, async (t) => {
+        const f = await createBrowserFixture(t, { width: 1280, userId: HTTP_IDS.manager });
+        const a = await prepareHttpAuctionFixture(f);
+        await linkAuctionNames(f.db, a.people, motion);
+        assertAction(await a.setup(), 200);
+        assertAction(await a.action('start'), 200);
+        const { page } = f;
+        await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+        await page.route('**/*.mp4', (route) => route.abort());
+        const failed = page.waitForEvent('requestfailed', (request) => request.url().endsWith('.mp4'));
+        await page.getByRole('button', { name: '다음 후보' }).click();
+        await failed;
+        const card = page.locator(`[data-tier="${motion}"]`);
+        await card.getByText('8초', { exact: true }).waitFor({ timeout: 4000 });
+        assert.equal(await card.locator('[popover]').count(), 0);
+        const name = card.locator('[data-player-name]');
+        assert.ok(await name.evaluate((el) => el.checkVisibility({ opacityProperty: true })));
         assert.deepEqual(f.errors, []);
     });
 }

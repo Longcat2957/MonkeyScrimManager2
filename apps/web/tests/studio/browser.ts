@@ -147,13 +147,23 @@ export async function waitForMotion(page: Page, options: Options) {
     if (options.command === 'video' || options.command === 'open') return;
     if (options.motion.renderer === 'spotlight') {
         // 장면과 이름표가 동시에 보이는 순간을 고정한다. 캔버스도 이 애니메이션 시계를 읽는다.
-        await scene.evaluate(async (el) => {
+        const time = options.motion.duration - 1100;
+        // 탐색 직후 이전 프레임이 찍히지 않도록 실제 재생이 공개 시점에 도달할 때까지 기다린다.
+        await page.waitForFunction(
+            ({ el, time }) => {
+                const video = el.querySelector('video');
+                return !video || video.currentTime * 1000 >= time;
+            },
+            { el: await scene.elementHandle(), time }
+        );
+        await scene.evaluate(async (el, time) => {
+            el.querySelector('video')?.pause();
             for (const animation of el.getAnimations({ subtree: true })) {
                 animation.pause();
-                animation.currentTime = 3900;
+                animation.currentTime = time;
             }
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        });
+        }, time);
     } else await card.getByText('S급', { exact: true }).first().waitFor();
 }
 

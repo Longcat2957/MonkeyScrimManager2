@@ -76,7 +76,8 @@
         target?.addEventListener('keydown', finishEntrance, options);
         document.addEventListener('visibilitychange', finishEntrance, options);
         matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', finishEntrance, options);
-        window.addEventListener('resize', finishEntrance, options);
+        // 영상의 첫 프레임 크기가 정해질 때 발생하는 resize는 캡처하지 않는다.
+        window.addEventListener('resize', finishEntrance, { signal: events.signal });
         if (fullscreen) window.addEventListener('scroll', finishEntrance, options);
         return () => events.abort();
     });

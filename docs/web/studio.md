@@ -42,9 +42,9 @@ pnpm --filter @msm2/web exec playwright install chromium
 - 기본 촬영은 데스크톱 다크 테마의 뷰포트다. `--device`는 `desktop`, `mobile`, `small`, `phone`, `tablet`, `laptop`, `fhd`, `qhd` 또는 `412x915`처럼 직접 지정한다. `--theme`은 `light`, `dark`, `both`다. `open`과 `video`는 한 조합씩 실행한다.
 - `--full-page`로 문서 전체를 찍거나 `shot`과 `compare`에서 `--region main|dialog|menu`로 보이는 한 영역을 고른다. 첫 화면의 조작 가능 여부는 뷰포트 원본에서 따로 확인한다.
 - 기본 `--data showcase`는 가상 닉네임을 사용한다. `standard`는 번호가 붙은 이름, `stress`는 긴 한글과 영문 이름을 포함한다.
-- 경매 연출은 `--motion monkey-king|diamond-king|capybara|s-class`로 고른다. `auction-motion`은 호명 장면을 보여 주고 `check admin-motion`은 관리자 화면에서 실제로 지정한다.
+- 경매 연출은 `--motion monkey-king|diamond-king|woody|mejend|capybara|s-class`로 고른다. `auction-motion`은 호명 장면을 보여 주고 `check admin-motion`은 관리자 화면에서 실제로 지정한다.
 - `pinball-10`, `pinball-20`의 정지 화면과 비교는 `--stage select|ready|skill|finish|result`를 지원한다. 추첨 워커의 시드를 고정하고 지정한 시점으로 재생 시계를 이동한다.
-- `video`는 기본 FHD WebM이다. 일반 장면은 4초, 경매 호명은 6초이며 `--duration`으로 최장 120초까지 지정한다. 핀볼은 실제 시간으로 완주까지 녹화한다. `--audio`는 핀볼에서만 지원하고 FFmpeg 또는 GStreamer가 필요하다. 탭의 Web Audio 출력을 복제하고 녹음 신호를 확인한다. 마이크와 시스템 오디오는 사용하지 않는다.
+- `video`는 기본 FHD WebM이다. 일반 장면은 4초, 경매 호명은 6초(메전드는 9초)이며 `--duration`으로 최장 120초까지 지정한다. 핀볼은 실제 시간으로 완주까지 녹화한다. `--audio`는 핀볼에서만 지원하고 FFmpeg 또는 GStreamer가 필요하다. 탭의 Web Audio 출력을 복제하고 녹음 신호를 확인한다. 마이크와 시스템 오디오는 사용하지 않는다.
 
 ## 이용 안내 시연 촬영
 
