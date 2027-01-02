@@ -90,6 +90,7 @@
 <!-- 팀 한 칸: 이름·팀장, 남은 포인트, 인원 막대, 입찰 입력, 팀원. 작업판 안에서 다른 팀과 1px 경계로 붙는다. -->
 <section
     aria-labelledby={`auction-${team.id}`}
+    data-plate={team.id}
     class={[
         'metal-edge flex min-h-0 min-w-0 flex-col gap-2 p-3 transition-colors',
         drag.over === team.id ? 'bg-selected ring-2 ring-nexus ring-inset' : 'bg-surface'

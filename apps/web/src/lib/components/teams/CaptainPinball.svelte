@@ -177,7 +177,12 @@
     }
 </script>
 
-<Button size="sm" variant="primary" disabled={!available} onclick={prepare}>
+<Button
+    size="sm"
+    variant={available && !redraw ? 'primary' : 'secondary'}
+    disabled={!available}
+    onclick={prepare}
+>
     <svg
         aria-hidden="true"
         width="16"

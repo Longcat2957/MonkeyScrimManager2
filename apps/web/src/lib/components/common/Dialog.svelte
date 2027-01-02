@@ -62,6 +62,7 @@
     onclick={backdrop}
     class={[
         'm-auto overflow-hidden rounded-box border border-line-strong bg-surface p-0 text-ink backdrop:bg-black/60',
+        'open:transition-[opacity,translate] open:duration-(--duration-state) open:ease-(--ease-arrive) starting:open:opacity-0 motion-safe:starting:open:translate-y-2 backdrop:transition-opacity backdrop:duration-(--duration-state) starting:open:backdrop:opacity-0',
         expanded
             ? 'max-h-[calc(100dvh-1.5rem)] w-[94vw] md:max-h-[90dvh]'
             : ['max-h-[85dvh]', wide ? 'w-[min(62rem,calc(100%-1rem))]' : 'w-[min(36rem,calc(100%-2rem))]']

@@ -39,13 +39,32 @@
         <span
             class={[
                 'grid size-[26px] shrink-0 place-items-center rounded-[5px] border font-brand text-base font-bold',
-                item.current ? 'border-nexus bg-nexus text-nexus-ink' : 'border-line-strong text-muted'
-            ]}>{number}</span
+                item.current
+                    ? 'border-nexus bg-nexus text-nexus-ink'
+                    : item.done
+                      ? 'border-nexus text-nexus'
+                      : 'border-line-strong text-muted'
+            ]}
         >
+            {#if item.done}
+                <svg
+                    aria-hidden="true"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="3"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg
+                >
+            {:else}
+                {number}
+            {/if}
+        </span>
         <span class="flex min-w-0 flex-col">
             <strong class="text-sm">{item.label}</strong>
             {#if hint}<span class="text-micro text-muted">{hint}</span>{/if}
         </span>
+        {#if item.done}<span class="sr-only">완료한 단계</span>{/if}
     </span>
 {/snippet}
 

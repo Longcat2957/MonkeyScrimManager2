@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { eq } from 'drizzle-orm';
 import * as schema from '../../src/lib/server/db/schema.ts';
 import { MMR_POSITIONS } from '../../src/lib/server/mmr/rules.ts';
@@ -119,6 +119,7 @@ for (const width of [1440, 390])
             await accept('모집 마감');
             await f.page.waitForURL(f.url + path + '/manual');
             await navigation('팀 편성');
+            assert.equal(await stages.getByText('완료한 단계', { exact: true }).count(), 1);
             await stages.getByText('편성 확정 후').waitFor();
             const pool = f.page.getByRole('region', { name: '미배정 10명' });
             await pool.waitFor();
@@ -280,34 +281,73 @@ for (const width of [1440, 390])
         }
     );
 
+async function seedLastLot(t: TestContext, width: number) {
+    const f = await createBrowserFixture(t, { width, userId: HTTP_IDS.manager });
+    const a = await prepareHttpAuctionFixture(f);
+    await f.db
+        .insert(schema.scrimParticipantPreferences)
+        .values(
+            a.people.map(({ id }) => ({ scrimParticipantId: id, position: 'mid' as const, priority: 1 }))
+        );
+    assertAction(await a.setup(), 200);
+    assertAction(await a.action('start'), 200);
+    for (let index = 0; index < 8; index++) {
+        assertAction(await a.action('draw'), 200);
+        if (index === 7) break;
+        const [lot] = await f.db
+            .select()
+            .from(schema.auctionLots)
+            .where(eq(schema.auctionLots.status, 'open'));
+        assertAction(
+            await a.action('assignCurrent', {
+                lotId: lot!.id,
+                teamId: a.teams[Math.floor(index / 4)]!.id
+            }),
+            200
+        );
+    }
+    return { f, a };
+}
+
+test('마지막 낙찰 뒤에도 매물 열 자리에 경매 결과가 남고 팀 판이 대진으로 이어진다', async (t) => {
+    const { f, a } = await seedLastLot(t, 1440);
+    await f.page.emulateMedia({ reducedMotion: 'no-preference' });
+    await f.page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    const team = f.page.locator(`[data-plate="${a.teams[1]!.id}"]`);
+    const before = await team.boundingBox();
+    assert.ok(before);
+    const carried = f.page.waitForFunction(() =>
+        document
+            .getAnimations()
+            .some((animation) =>
+                (animation.effect as KeyframeEffect | null)?.pseudoElement?.startsWith(
+                    '::view-transition-group(carry-plate-'
+                )
+            )
+    );
+    await f.page.getByRole('textbox', { name: '2팀 입찰가', exact: true }).fill('1');
+    await f.page.getByRole('button', { name: '낙찰 2팀', exact: true }).press('Enter');
+    const result = f.page.getByRole('region', { name: '경매 결과', exact: true });
+    await result.waitFor();
+    const after = await team.boundingBox();
+    assert.ok(after);
+    assert.equal(after.x, before.x);
+    assert.equal(after.y, before.y);
+    assert.equal(after.width, before.width);
+    await result.getByText('최고 낙찰', { exact: true }).waitFor();
+    await result.getByText('1P', { exact: true }).waitFor();
+    assert.deepEqual(await result.locator('dt').allTextContents(), ['낙찰', '수동 배치', '유찰']);
+    assert.deepEqual(await result.locator('dd').allTextContents(), ['1', '7', '0']);
+    await f.page.waitForURL(f.url + a.path.replace(/\/auction$/, '/bracket'));
+    await carried;
+    assert.deepEqual(f.errors, []);
+});
+
 test(
     '경매 마지막 배치는 대진으로 이동하고 경기 시작 후 출전 포지션을 별도로 확정한다',
     { timeout: 60_000 },
     async (t) => {
-        const f = await createBrowserFixture(t, { width: 390, userId: HTTP_IDS.manager });
-        const a = await prepareHttpAuctionFixture(f);
-        await f.db
-            .insert(schema.scrimParticipantPreferences)
-            .values(
-                a.people.map(({ id }) => ({ scrimParticipantId: id, position: 'mid' as const, priority: 1 }))
-            );
-        assertAction(await a.setup(), 200);
-        assertAction(await a.action('start'), 200);
-        for (let index = 0; index < 8; index++) {
-            assertAction(await a.action('draw'), 200);
-            if (index === 7) break;
-            const [lot] = await f.db
-                .select()
-                .from(schema.auctionLots)
-                .where(eq(schema.auctionLots.status, 'open'));
-            assertAction(
-                await a.action('assignCurrent', {
-                    lotId: lot!.id,
-                    teamId: a.teams[Math.floor(index / 4)]!.id
-                }),
-                200
-            );
-        }
+        const { f, a } = await seedLastLot(t, 390);
         await f.page.goto(f.url + a.path);
         await f.page.waitForLoadState('networkidle');
         await f.page.getByRole('textbox', { name: '2팀 입찰가', exact: true }).fill('1');

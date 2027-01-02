@@ -5,6 +5,7 @@
     import type { DragState } from '#lib/components/teams/drag.svelte.ts';
     import { MATCH_STATUS } from '#lib/features/labels.ts';
     import type { BracketMatch, BracketSide, BracketTeam } from '#lib/features/scrims/bracket.ts';
+    import { markChange } from '#lib/ui/mark-change.svelte.ts';
     import BracketTeamContent from './BracketTeamContent.svelte';
 
     type Props = {
@@ -104,6 +105,7 @@
                 draggable={!disabled}
                 aria-pressed={selectedId === team.id}
                 data-bracket-team={team.id}
+                data-plate={team.id}
                 class={[
                     'flex min-w-0 flex-1 cursor-grab items-center rounded-(--radius-small) px-2 py-2 active:cursor-grabbing',
                     drag.id === team.id && 'opacity-50',
@@ -149,7 +151,7 @@
 {#snippet resultRow(side: BracketSide, score: number, key: 'a' | 'b')}
     {@const team = teamOf(side.teamId)}
     {@const won = match.winner === key}
-    <div class={['flex min-h-11 items-stretch gap-2 pl-3', won && 'bg-success/5']}>
+    <div data-plate={team?.id} class={['flex min-h-11 items-stretch gap-2 pl-3', won && 'bg-success/5']}>
         <span class="flex min-w-0 flex-1 flex-col justify-center py-2">
             {#if team && (match.status === 'pending' || match.status === 'in_progress')}
                 <BracketTeamContent {team} />
@@ -180,6 +182,7 @@
         <div
             role="group"
             aria-label={openingSides ? `${match.label} ${sideName}` : sideName}
+            data-plate={side.teamId}
             class="flex min-w-0 items-center gap-3 px-3 py-3"
         >
             {#if openingSides}
@@ -234,6 +237,9 @@
 
 <article
     aria-label={match.label}
+    {@attach markChange(
+        () => `${match.status}:${match.a.from ? match.a.teamId : ''}:${match.b.from ? match.b.teamId : ''}`
+    )}
     class={[
         'metal-edge @container/match min-w-0 overflow-hidden rounded-form border bg-surface',
         match.status === 'in_progress' ? 'border-warning/60' : 'border-line'

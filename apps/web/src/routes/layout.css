@@ -455,6 +455,31 @@
     }
 }
 
+/* 단계 경계: 판이 바뀌어도 팀 판과 팀장 말은 이어진다. */
+::view-transition-group(.carry-plate),
+::view-transition-group(.carry-token) {
+    animation-duration: var(--duration-move);
+    animation-timing-function: var(--ease-arrive);
+}
+
+::view-transition-group(.carry-token) {
+    z-index: 1;
+}
+
+/* 팀명·명단이 두 겹으로 읽히지 않도록 옛 자리에서 새 판만 이동시킨다. */
+::view-transition-old(.carry-plate) {
+    display: none;
+}
+
+/* 크기가 다른 팀 판은 늘이지 않는다. 팀 이름이 있는 왼쪽 위를 붙인 채 잘라 보인다. */
+::view-transition-new(.carry-plate) {
+    animation: none;
+    height: 100%;
+    overflow: clip;
+    object-fit: none;
+    object-position: left top;
+}
+
 /* 핑: 말이 도착한 자리에 결과색 링이 두 번 퍼진다. 공간이 움직이는 효과라 동작 줄이기에서는 그리지 않는다. */
 .ping {
     position: relative;

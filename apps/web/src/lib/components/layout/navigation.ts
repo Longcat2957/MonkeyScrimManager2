@@ -2,12 +2,14 @@ import { resolve } from '$app/paths';
 import type { GuildContext } from '#lib/features/guild/types.ts';
 import type { MatchStatus } from '#lib/features/matches/types.ts';
 import { formationPath, hasResult } from '#lib/features/scrims/paths.ts';
-import type { ScrimContext } from '#lib/features/scrims/types.ts';
+import type { ScrimContext, ScrimStatus } from '#lib/features/scrims/types.ts';
 
 export type NavItem = {
     label: string;
     href: string;
     current: boolean;
+    // 내전이 이미 지나온 단계. 단계 바가 번호 대신 체크를 그린다.
+    done?: boolean;
     parent?: boolean;
     static?: boolean;
     disabled?: boolean;
@@ -47,6 +49,14 @@ export function guildNavItems(guild: GuildContext, pathname: string, matchStatus
     }));
 }
 
+// 내전 상태가 도달한 단계 순번. 취소·중도 종료는 어디까지 마쳤는지 단정하지 않는다.
+const REACHED: Partial<Record<ScrimStatus, number>> = {
+    preparing: 1,
+    ready: 2,
+    in_progress: 2,
+    completed: 3
+};
+
 export function scrimNavItems(guildId: string, scrim: ScrimContext, pathname: string): NavItem[] {
     const params = { guildId, scrimId: scrim.id };
     const overview = resolve('/g/[guildId]/scrims/[scrimId]', params);
@@ -77,11 +87,13 @@ export function scrimNavItems(guildId: string, scrim: ScrimContext, pathname: st
             current: matchPage && finished
         }
     ];
-    return items.map(({ label, href, disabledReason, current }) => {
+    const reached = REACHED[scrim.status] ?? 0;
+    return items.map(({ label, href, disabledReason, current }, index) => {
         const active = current || (href !== null && isCurrent(pathname, href, true));
         return {
             label,
             href: href ?? overview,
+            done: index < reached,
             disabled: !active && Boolean(disabledReason),
             disabledReason,
             parent: matchPage && scrim.teamCount > 2 && current,

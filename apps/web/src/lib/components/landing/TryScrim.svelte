@@ -42,7 +42,13 @@
 
     const step = $derived(demo.status === 'completed' ? 3 : Math.max(0, demo.stage - 1));
     const navigation = $derived<NavItem[]>(
-        STEPS.map((label, index) => ({ label, href: '', static: index !== step, current: index === step }))
+        STEPS.map((label, index) => ({
+            label,
+            href: '',
+            static: index !== step,
+            current: index === step,
+            done: index < step
+        }))
     );
     const sample = $derived([new File([new Uint8Array(1)], SAMPLE_ROFL_NAME)]);
     const result = $derived(demo.result);

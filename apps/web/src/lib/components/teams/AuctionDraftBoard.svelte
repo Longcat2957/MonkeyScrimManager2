@@ -5,7 +5,7 @@
     import Spinner from '#lib/components/common/Spinner.svelte';
     import StatusTag from '#lib/components/common/StatusTag.svelte';
     import { toast } from '#lib/ui/toast.ts';
-    import { TEAM_SIZE, type AuctionView } from '#lib/features/scrims/formation.ts';
+    import { TEAM_SIZE, type AuctionHistoryEntry, type AuctionView } from '#lib/features/scrims/formation.ts';
     import { actionPoster, localActions } from '#lib/ui/actions.ts';
     import { goto } from '$app/navigation';
     import { page } from '$app/state';
@@ -29,12 +29,15 @@
         manager,
         refreshAction,
         refreshing = false,
+        opening = false,
         refreshEpoch = 0
     }: {
         auction: AuctionView;
         manager: boolean;
         refreshAction?: Snippet;
         refreshing?: boolean;
+        // 이 화면에서 방금 경매가 시작됐다. 팀 판이 이어지는 동안 나머지 작업판이 나타난다.
+        opening?: boolean;
         // 열람자의 자동 갱신이 멈췄다가 다시 시작될 때마다 늘어난다. 그 사이의 변화는 장면으로 재생하지 않는다.
         refreshEpoch?: number;
     } = $props();
@@ -200,6 +203,19 @@
         cancelled: { text: '취소', state: 'error' }
     } as const;
     const RESULT = { sold: '낙찰', unsold: '유찰', manual: '수동 배치' } as const;
+    const resultOrder = ['sold', 'manual', 'unsold'] as const;
+    const done = $derived(auction.status === 'completed');
+    // 되돌린 기록은 세지 않고, 유상 낙찰 중에서만 최고가를 고른다.
+    const digest = $derived.by(() => {
+        const counts = { sold: 0, manual: 0, unsold: 0 };
+        let top: AuctionHistoryEntry | null = null;
+        for (const entry of auction.history) {
+            if (entry.voided) continue;
+            counts[entry.result]++;
+            if (entry.result === 'sold' && (entry.price ?? 0) > (top?.price ?? 0)) top = entry;
+        }
+        return { top, counts };
+    });
 
     // 현재 매물이나 유찰 후보를 팀 패널로 끌어 놓으면 가격 없이 배치한다.
     const drag = new DragState({
@@ -321,9 +337,11 @@
     aria-labelledby="auction-board"
     aria-busy={busy || refreshing}
     class="auction-board flex w-full min-w-0 flex-col gap-2"
+    class:opening
     style:--candidate-height={`${open ? candidateHeight : 0}px`}
 >
-    <header class="page-head">
+    <!-- 완료되면 조작 버튼이 사라져도 팀 판의 윗변을 유지한다. -->
+    <header class="page-head min-h-9 pointer-coarse:min-h-11">
         <div class="flex shrink-0 items-center gap-2">
             <h2 id="auction-board" class="text-lg font-bold tracking-tight">경매</h2>
             <StatusTag text={STATUS[auction.status].text} state={STATUS[auction.status].state} />
@@ -345,8 +363,8 @@
     <div
         class={[
             'panel overflow-clip xl:bg-line',
-            live &&
-                'auction-live-grid grid gap-px xl:grid-cols-[minmax(19rem,23rem)_minmax(0,1fr)] xl:grid-rows-[max-content_1fr]'
+            (live || done) && 'grid gap-px xl:grid-cols-[minmax(19rem,23rem)_minmax(0,1fr)]',
+            live && 'auction-live-grid xl:grid-rows-[max-content_1fr]'
         ]}
     >
         {#if live}
@@ -474,6 +492,52 @@
                     </div>
                 </section>
             </div>
+        {:else if done}
+            <!-- 매물 열의 자리를 지킨다. 마지막 말이 도착해도 팀 칸이 움직이지 않는다. -->
+            <section
+                aria-labelledby="auction-result"
+                class:emptied={scene?.from === 'lot'}
+                class="flex min-w-0 flex-col bg-surface xl:col-start-1"
+            >
+                <div class="border-b border-line bg-surface-2 px-3 py-2">
+                    <h3 id="auction-result" class="text-base font-bold tracking-tight">경매 결과</h3>
+                </div>
+                <div class="flex flex-col gap-2 p-3">
+                    {#if digest.top}
+                        <div
+                            class="flex items-center gap-2.5 rounded-form border border-line bg-surface-2 px-2.5 py-2"
+                        >
+                            <PlayerFace
+                                name={digest.top.displayName}
+                                imageUrl={digest.top.iconUrl}
+                                size="sm"
+                            />
+                            <span class="flex min-w-0 flex-1 flex-col">
+                                <span class="text-xs text-muted">최고 낙찰</span>
+                                <span class="truncate text-sm font-semibold">{digest.top.displayName}</span>
+                            </span>
+                            <span class="shrink-0 text-right">
+                                <strong class="block font-brand text-lg leading-tight font-bold tabular-nums"
+                                    >{digest.top.price}P</strong
+                                >
+                                <span class="block text-xs text-muted">{digest.top.teamName}</span>
+                            </span>
+                        </div>
+                    {/if}
+                    <dl
+                        class="grid grid-cols-3 gap-px overflow-hidden rounded-form border border-line bg-line text-center"
+                    >
+                        {#each resultOrder as result (result)}
+                            <div class="bg-surface-2 px-2 py-1.5">
+                                <dt class="text-xs text-muted">{RESULT[result]}</dt>
+                                <dd class="font-brand text-lg leading-tight font-bold tabular-nums">
+                                    {digest.counts[result]}
+                                </dd>
+                            </div>
+                        {/each}
+                    </dl>
+                </div>
+            </section>
         {/if}
 
         <!-- 팀 패널 -->
@@ -481,7 +545,8 @@
             class={[
                 'grid min-h-0 gap-px md:grid-cols-2',
                 auction.teams.length > 2 && 'md:grid-rows-2',
-                live && 'row-start-4 xl:col-start-2 xl:row-span-2 xl:row-start-1'
+                live && 'row-start-4 xl:col-start-2 xl:row-span-2 xl:row-start-1',
+                done && 'xl:col-start-2'
             ]}
         >
             {#each auction.teams as team (team.id)}
@@ -637,6 +702,11 @@
     @media (prefers-reduced-motion: no-preference) {
         .emptied {
             animation: emptied var(--duration-state) ease-out 210ms backwards;
+        }
+        /* 작업판 테두리와 왼쪽 열의 바탕은 유지하고 새 내용만 드러낸다. */
+        .opening [aria-labelledby='open-lot'] > div,
+        .opening [aria-labelledby='candidates'] > div {
+            animation: emptied var(--duration-state) var(--ease-arrive) backwards;
         }
     }
     @keyframes emptied {

@@ -113,6 +113,60 @@ async function assertPinballTail(dialog: Locator, order: number[], teams: string
     return expected;
 }
 
+test('경매 시작은 바뀐 설정을 저장하고 같은 틀에서 진행판으로 넘어간다', async (t) => {
+    const f = await createBrowserFixture(t, { width: 1440, userId: HTTP_IDS.manager });
+    const a = await prepareHttpAuctionFixture(f);
+    await linkAuctionNames(f.db, a.people);
+    const { page } = f;
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(f.url + a.path, { waitUntil: 'networkidle' });
+    const posts: string[] = [];
+    page.on('request', (request) => {
+        if (request.method() === 'POST') posts.push(new URL(request.url()).search);
+    });
+    const start = page.getByRole('button', { name: '경매 시작', exact: true });
+    assert.equal(await start.isDisabled(), true);
+    for (const person of a.people.slice(0, 2)) {
+        await page
+            .getByRole('button')
+            .filter({ has: page.getByText(person.displayName, { exact: true }) })
+            .click();
+    }
+    assert.equal(await start.isEnabled(), true);
+    const heading = page.getByRole('heading', { name: '경매', exact: true });
+    const team = page.locator(`[data-plate="${a.teams[0]!.id}"]`);
+    const titleBefore = await heading.boundingBox();
+    const before = await team.boundingBox();
+    assert.ok(titleBefore && before);
+    const carried = page.waitForFunction(() =>
+        document
+            .getAnimations()
+            .some((animation) =>
+                (animation.effect as KeyframeEffect | null)?.pseudoElement?.startsWith(
+                    '::view-transition-group(carry-token-'
+                )
+            )
+    );
+    await start.press('Enter');
+    const dialog = page.getByRole('dialog', { name: '경매 시작', exact: true });
+    await dialog.getByText('바뀐 설정을 저장하고 경매를 시작할까요?', { exact: true }).waitFor();
+    await dialog.getByRole('button', { name: '확인', exact: true }).press('Enter');
+    await page.getByText('후보 대기', { exact: true }).waitFor();
+    assert.deepEqual(posts, ['?/setup', '?/start']);
+    assert.deepEqual(await heading.boundingBox(), titleBefore);
+    const after = await team.boundingBox();
+    assert.ok(after);
+    assert.equal(after.x, before.x);
+    assert.equal(after.width, before.width);
+    const [auction] = await f.db
+        .select()
+        .from(schema.auctions)
+        .where(eq(schema.auctions.scrimId, a.scrim.id));
+    assert.equal(auction?.status, 'in_progress');
+    await carried;
+    assert.deepEqual(f.errors, []);
+});
+
 test(
     '팀장 핀볼은 제외한 참가자 없이 경기를 진행하고 재추첨해도 수동 팀장과 저장 전 초안을 보존한다',
     { timeout: 90_000 },

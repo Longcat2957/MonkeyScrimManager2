@@ -1,11 +1,11 @@
 <script lang="ts">
-    import { goto } from '$app/navigation';
     import { page } from '$app/state';
     import StatusTag from '#lib/components/common/StatusTag.svelte';
     import { formationPath } from '#lib/features/scrims/paths.ts';
     import type { FormationMethod, ScrimStatus } from '#lib/features/scrims/types.ts';
     import { postAction } from '#lib/ui/actions.ts';
     import { confirm } from '#lib/ui/confirm.ts';
+    import { markChange } from '#lib/ui/mark-change.svelte.ts';
     import { toast } from '#lib/ui/toast.ts';
 
     // 운영자가 모집 중·편성 중에 편성 방식을 고르거나 바꾼다.
@@ -28,12 +28,13 @@
         )
             return;
         pending = next;
-        const message = await postAction('chooseMethod', { method: next });
+        const target =
+            status === 'preparing'
+                ? (formationPath({ guildId: page.params.guildId!, scrimId: page.params.scrimId! }, next) ??
+                  undefined)
+                : undefined;
+        const message = await postAction('chooseMethod', { method: next }, undefined, target);
         if (message) toast.error(message);
-        else if (status === 'preparing')
-            await goto(
-                formationPath({ guildId: page.params.guildId!, scrimId: page.params.scrimId! }, next)!
-            );
         pending = null;
     }
 </script>
@@ -41,9 +42,10 @@
 <section
     class="panel flex flex-col gap-3 p-3.5"
     aria-labelledby="formation-method"
+    {@attach markChange(() => status)}
     aria-busy={Boolean(pending)}
 >
-    <h2 id="formation-method" class="text-[15px] font-bold">편성 방식</h2>
+    <h2 id="formation-method" class="text-base font-bold">편성 방식</h2>
     <div class="flex flex-col gap-2">
         {#each METHODS as item (item.name)}
             {@const selected = item.name === method}

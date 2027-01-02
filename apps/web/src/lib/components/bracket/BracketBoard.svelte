@@ -1,6 +1,6 @@
 <script lang="ts">
     import { page } from '$app/state';
-    import { onMount, tick } from 'svelte';
+    import { onMount, tick, untrack } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import SectionState from '#lib/components/common/SectionState.svelte';
     import Spinner from '#lib/components/common/Spinner.svelte';
@@ -17,6 +17,7 @@
     import { postAction } from '#lib/ui/actions.ts';
     import { confirm } from '#lib/ui/confirm.ts';
     import { flashChange } from '#lib/ui/mark-change.svelte.ts';
+    import { stageTiming } from '#lib/ui/route-motion.ts';
     import BracketFormatControl from './BracketFormatControl.svelte';
     import FirstSetSideField from './FirstSetSideField.svelte';
     import BracketMatchBox from './BracketMatchBox.svelte';
@@ -46,6 +47,24 @@
     );
 
     const editing = $derived(Boolean(bracket?.can.edit));
+    const operating = $derived(editing || Boolean(auction && bracket?.can.unlock));
+
+    // 편집 줄이 생기거나 사라져도 대진이 튀지 않고 새 자리로 옮겨 간다.
+    let lanes = $state<HTMLElement>();
+    let lanesTop: number | undefined;
+    $effect.pre(() => {
+        void operating;
+        lanesTop = untrack(() => lanes)?.getBoundingClientRect().top;
+    });
+    $effect(() => {
+        void operating;
+        const node = untrack(() => lanes);
+        if (!node || lanesTop === undefined || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const delta = lanesTop - node.getBoundingClientRect().top;
+        if (delta)
+            node.animate([{ transform: `translateY(${delta}px)` }, { transform: 'none' }], stageTiming());
+    });
+
     const draftKey = $derived(
         !auction && page.data.user && page.data.scrim
             ? `bracket-sides:${page.data.user.userId}:${guildId}:${page.data.scrim.id}`
@@ -131,7 +150,7 @@
     }
 
     const drag = new DragState({
-        enabled: () => !busy && (editing || Boolean(auction && bracket?.can.unlock)),
+        enabled: () => !busy && operating,
         accepts,
         ondrop: (teamId, target) => {
             // 저장 응답을 기다리는 중에도 방금 놓은 팀을 표시한다.
@@ -272,7 +291,7 @@
     >
         <h2 id="bracket-board" class="sr-only">대진</h2>
 
-        {#if editing || (auction && bracket.can.unlock)}
+        {#if operating}
             <div
                 bind:clientHeight={selectionHeight}
                 aria-live="polite"
@@ -318,7 +337,7 @@
             </div>
         {/if}
 
-        <div class="relative grid min-w-0 gap-5">
+        <div bind:this={lanes} class="relative grid min-w-0 gap-5">
             {#if editing && (pool.length || drag.id)}
                 <!-- 팀 풀: 끌어서 자리에 놓거나 누른 뒤 자리를 누른다. 배치된 팀을 여기로 끌면 배치 해제다. -->
                 <section
@@ -352,6 +371,7 @@
                                         disabled={busy}
                                         aria-pressed={activeId === team.id}
                                         data-bracket-team={team.id}
+                                        data-plate={team.id}
                                         class={[
                                             'flex h-full min-h-16 w-full cursor-grab items-center rounded-form border border-line bg-surface-2 px-3 py-3 active:cursor-grabbing',
                                             drag.id === team.id && 'opacity-50',

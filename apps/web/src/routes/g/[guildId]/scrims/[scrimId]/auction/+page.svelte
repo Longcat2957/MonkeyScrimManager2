@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { untrack } from 'svelte';
+    import { flushSync, untrack } from 'svelte';
     import Button from '#lib/components/common/Button.svelte';
     import { invalidateAll } from '$app/navigation';
     import { page } from '$app/state';
@@ -9,6 +9,7 @@
     import AuctionSetupBoard from '#lib/components/teams/AuctionSetupBoard.svelte';
     import ScrimSummary from '#lib/components/scrims/ScrimSummary.svelte';
     import { auctionContextKey, type AuctionLiveSnapshot } from '#lib/features/scrims/auction-live.ts';
+    import { carry } from '#lib/ui/carry.ts';
     import type { PageProps } from './$types';
 
     let { data }: PageProps = $props();
@@ -19,8 +20,36 @@
     let refreshEpoch = $state(0);
     let automatic = $state(true);
     let toggleAutomatic = () => {};
-    const auction = $derived(snapshot ? snapshot.auction : data.auction);
     const viewing = $derived(!data.can.manage);
+    const latest = $derived(snapshot ? snapshot.auction : data.auction);
+    // 화면에 그린 경매. 같은 내전이 준비에서 진행으로 넘어갈 때만 팀 판과 팀장 말을 이어 준다.
+    let auction = $state.raw(untrack(() => latest));
+    let shownScrim = untrack(() => data.scrim.id);
+    let seenEpoch = untrack(() => refreshEpoch);
+    let opening = $state(false);
+
+    $effect.pre(() => {
+        const next = latest;
+        const scrimId = data.scrim.id;
+        const epoch = refreshEpoch;
+        untrack(() => {
+            // 자동 갱신을 멈췄다가 받은 변화는 방금 일어난 장면처럼 재생하지 않는다.
+            const resumed = epoch !== seenEpoch;
+            seenEpoch = epoch;
+            if (next === auction) return;
+            const starting =
+                !resumed &&
+                scrimId === shownScrim &&
+                auction?.status === 'setup' &&
+                next?.status === 'in_progress';
+            shownScrim = scrimId;
+            const show = () => {
+                opening = starting;
+                auction = latest;
+            };
+            if (!starting || !carry(['plate', 'token'], () => flushSync(show))) show();
+        });
+    });
 
     $effect(() => {
         const initial = data;
@@ -184,6 +213,13 @@
             {refreshAction}
         />
     {:else}
-        <AuctionDraftBoard {refreshEpoch} {auction} manager={data.can.manage} {refreshAction} {refreshing} />
+        <AuctionDraftBoard
+            {opening}
+            {refreshEpoch}
+            {auction}
+            manager={data.can.manage}
+            {refreshAction}
+            {refreshing}
+        />
     {/if}
 </div>

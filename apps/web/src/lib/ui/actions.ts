@@ -39,18 +39,21 @@ export function submitAction(
 /** 컴포넌트 초기화 중에 호출해 문맥에 맞는 postAction을 얻는다. */
 export function actionPoster() {
     const local = localActions();
-    return (name: string, fields: Record<string, string>) => postAction(name, fields, local);
+    return (name: string, fields: Record<string, string>, nextHref?: string) =>
+        postAction(name, fields, local, nextHref);
 }
 
 /**
  * 폼 요소가 없는 조작(토글·메뉴 항목)에서 현재 페이지의 form action을 호출한다.
  * 성공하면 페이지 데이터를 다시 불러오고 null을, 실패하면 화면에 보여 줄 문구를 돌려준다.
+ * nextHref를 주면 성공한 뒤 현재 화면을 다시 그리지 않고 그 경로로 바로 이동한다. 서버가 돌려준 nextHref가 우선한다.
  * 체험 화면의 브라우저 안 처리는 상태를 직접 바꾸므로 다시 불러오지 않는다.
  */
 export async function postAction(
     name: string,
     fields: Record<string, string>,
-    local?: ActionSubmitter
+    local?: ActionSubmitter,
+    nextHref?: string
 ): Promise<string | null> {
     let saved = false;
     const body = new FormData();
@@ -63,11 +66,9 @@ export async function postAction(
         if (result.type === 'success') {
             saved = true;
             if (local) return null;
-            if (typeof result.data?.nextHref === 'string') {
-                await goto(result.data.nextHref, { invalidateAll: true });
-            } else {
-                await invalidateAll();
-            }
+            const target = typeof result.data?.nextHref === 'string' ? result.data.nextHref : nextHref;
+            if (target) await goto(target, { invalidateAll: true });
+            else await invalidateAll();
             return null;
         }
         if (result.type === 'failure') {
